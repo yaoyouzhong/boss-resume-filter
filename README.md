@@ -1,29 +1,18 @@
-> 🌐 **[进入产品主页：56 秒产品概览、完整功能说明和最新版下载](https://yaoyouzhong.github.io/boss-resume-filter/)**
+> **[进入产品主页](https://yaoyouzhong.github.io/boss-resume-filter/)**
 
 <h1 align="center">BOSS 简历筛选器</h1>
 
-<p align="center">
-  <strong>省时省力，更快、更准地筛选候选人。</strong><br>
-  从 BOSS 推荐中筛选更匹配的人，规则初筛、AI 评估，人工复核后再联系。
-</p>
+**面向招聘团队的开源 AI 简历筛选工具，支持 Windows 和 macOS。** 筛选 BOSS 直聘推荐候选人，或批量导入 PDF、Word 等简历。通过岗位规则初筛，按需使用 AI 辅助评估，再由招聘人员复核。数据默认保存在本机。
 
-<p align="center">
-  <a href="https://github.com/yaoyouzhong/boss-resume-filter/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/yaoyouzhong/boss-resume-filter?display_name=tag&style=flat-square&color=2563eb"></a>
-  <a href="https://github.com/yaoyouzhong/boss-resume-filter/actions/workflows/pr-checks.yml"><img alt="PR Checks" src="https://github.com/yaoyouzhong/boss-resume-filter/actions/workflows/pr-checks.yml/badge.svg?event=pull_request"></a>
-  <img alt="支持平台" src="https://img.shields.io/badge/平台-Windows%20%7C%20macOS-334155?style=flat-square">
-</p>
+**[下载 Windows 版](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.exe) · [下载 macOS 版](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.dmg)** · [Gitee 镜像](https://gitee.com/yaoyouzhong/boss-resume-filter/releases)
 
-<p align="center">
-  <strong><a href="https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.exe">Windows 下载</a></strong>
-  · <strong><a href="https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.dmg">macOS 下载</a></strong>
-  · <a href="https://gitee.com/yaoyouzhong/boss-resume-filter/releases">国内镜像</a>
-  · <a href="docs/BOSS招聘系统操作说明-图文版.md">图文使用手册</a>
-  · <a href="CHANGELOG.md">更新记录</a>
-</p>
+**[用三份合成简历试筛](docs/resume-screening-demo.md)** · [看 56 秒演示](https://yaoyouzhong.github.io/boss-resume-filter/#demo) · [图文手册](docs/BOSS招聘系统操作说明-图文版.md)
 
 > 当前发布版本：v2.35 支持 Codex 本机订阅
 
-<h2 align="center">56 秒了解 BOSS 简历筛选器</h2>
+**English.** BOSS Resume Filter is an open-source, local-first resume screening desktop app for recruiters on Windows and macOS. It supports screening recommended candidates from BOSS Zhipin, batch PDF and Word resume import, rule-based scoring, optional AI assessment, and human review. The [sample screening walkthrough](docs/resume-screening-demo.md) uses synthetic resumes and runs without a BOSS Zhipin account or AI credentials. [Latest release](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest)
+
+## 56 秒了解 BOSS 简历筛选器
 
 [![BOSS 简历筛选器宣传视频封面：省时省力，更快、更准地筛选候选人；点击播放](docs/assets/product-overview/poster.jpg)](https://yaoyouzhong.github.io/boss-resume-filter/#demo)
 
@@ -74,7 +63,11 @@
 | **macOS** | 下载 [BOSS_ResumeFilter.dmg](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.dmg)，将 App 拖入 Applications；首次打开时右键选择「打开」 |
 | **国内镜像** | GitHub 下载较慢时，使用 [Gitee Release](https://gitee.com/yaoyouzhong/boss-resume-filter/releases) |
 
-首次使用按以下顺序完成准备：
+### 选择简历来源
+
+**导入本地简历**：在「岗位配置」新建并保存岗位，再从首页「常用工作 → 导入外部候选人」选择简历并指定岗位。只做规则筛选时，无需连接 Chrome、登录 BOSS 直聘或配置 AI。可以先完成[合成简历试筛](docs/resume-screening-demo.md)。
+
+**筛选 BOSS 直聘推荐候选人**：
 
 1. 登录 BOSS 直聘，并让程序连接 Chrome。
 2. 新建岗位，粘贴招聘需求并核对筛选条件。
@@ -195,7 +188,7 @@ python education_tool.py
 
 ## 数据安全与运行要求
 
-- 需要安装 Chrome，并保持 BOSS 账号已登录。
+- 筛选 BOSS 直聘推荐候选人需要安装 Chrome，并保持 BOSS 账号已登录。
 - 候选人数据和受管简历保存在本机，不应提交到 Git。
 - 建议通过「系统设置」定期导出统一备份；备份 ZIP 当前不加密，应保存到受控目录。
 - API Key 按模型服务与接入地址分别保存在 Windows DPAPI 或 macOS Keychain 中。
