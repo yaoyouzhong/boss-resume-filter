@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="用 BOSS 简历筛选器在本地批量筛选简历。下载三份合成简历，配置演示岗位，逐步核对规则评分、人工复核与淘汰结果。无需登录 BOSS 直聘或配置 AI。">
+  <meta name="theme-color" content="#081522">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="如何在本地批量筛选简历｜BOSS 简历筛选器">
+  <meta property="og:description" content="用三份合成简历练习本地批量导入和规则筛选，核对强烈推荐、待复核和未通过三种结果。">
+  <meta property="og:url" content="https://yaoyouzhong.github.io/boss-resume-filter/resume-screening-demo.html">
+  <link rel="canonical" href="https://yaoyouzhong.github.io/boss-resume-filter/resume-screening-demo.html">
+  <link rel="stylesheet" href="site.css">
+  <title>如何在本地批量筛选简历｜BOSS 简历筛选器</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <a class="brand" href="./" aria-label="返回 BOSS 简历筛选器产品首页">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <span>BOSS 简历筛选器</span>
+      </a>
+      <a class="nav-download tutorial-download" href="https://github.com/yaoyouzhong/boss-resume-filter/releases/latest">下载桌面版</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="tutorial">
+      <header class="tutorial-intro">
+        <h1>如何在本地批量筛选简历</h1>
+        <p>用一份虚构的 Python 后端岗位和三份合成 TXT 简历，练习批量导入、规则评分和结果核对。同一导入流程也适用于 PDF 和 Word 简历。</p>
+        <p>Windows 和 macOS 版均可试筛，无需连接 Chrome、登录 BOSS 直聘或配置 AI。</p>
+      </header>
+
+      <section aria-labelledby="samples">
+        <h2 id="samples">1. 下载三份合成简历</h2>
+        <p>将三个文件保存到同一文件夹，并保留原文件名。批量导入时，程序会从文件名提取姓名。</p>
+        <ul class="sample-downloads">
+          <li><a href="assets/user-guide/%E6%9E%97%E6%A0%B7%E4%BE%8B-%E7%AE%80%E5%8E%86.txt" download="林样例-简历.txt">林样例-简历.txt</a></li>
+          <li><a href="assets/user-guide/%E9%99%88%E6%A0%B7%E4%BE%8B-%E7%AE%80%E5%8E%86.txt" download="陈样例-简历.txt">陈样例-简历.txt</a></li>
+          <li><a href="assets/user-guide/%E5%91%A8%E6%A0%B7%E4%BE%8B-%E7%AE%80%E5%8E%86.txt" download="周样例-简历.txt">周样例-简历.txt</a></li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="job">
+        <h2 id="job">2. 新建演示岗位</h2>
+        <ol>
+          <li>打开「岗位配置」，点击「新建」，岗位名称填写 <strong>演示｜Python 后端工程师</strong>。</li>
+          <li>
+            在「需求文档解析」的文本框粘贴以下文字，作为岗位原文保留。
+            <blockquote>招聘 Python 后端工程师，要求至少 3 年工作经验。工作内容包括用 Python 开发服务、编写 SQL 查询，以及用 Docker 部署应用。</blockquote>
+          </li>
+          <li>手工将「最低经验」设为 <strong>3 年</strong>。添加三个技能关键词，权重分别为 Python 2、SQL 1、Docker 1。其余条件保留新建岗位的默认值，必要条件和优先项留空。</li>
+          <li>点击「保存配置」。</li>
+        </ol>
+      </section>
+
+      <section aria-labelledby="results">
+        <h2 id="results">3. 批量导入并核对结果</h2>
+        <ol>
+          <li>回到首页，打开「常用工作 → 导入外部候选人」，点击「浏览…」，同时选中三份简历。</li>
+          <li>归属岗位选择「演示｜Python 后端工程师」，来源渠道选择「其他」。保持「AI 增强识别」和「AI 简历评估」关闭，点击「批量导入」。</li>
+          <li>打开「筛选结果」，选择演示岗位，将「结果范围」切到「外部导入」。双击候选人查看评分依据和筛选原因。</li>
+        </ol>
+        <dl class="tutorial-results">
+          <div>
+            <dt>林样例</dt>
+            <dd><strong>强烈推荐，81 分</strong><span>有 5 年工作经验，达到 3 年门槛，三个技能均命中。</span></dd>
+          </div>
+          <div>
+            <dt>陈样例</dt>
+            <dd><strong>待复核，规则分 75 分</strong><span>三个技能均命中，简历缺少明确工作年限。可在「待复核」中找到。</span></dd>
+          </div>
+          <div>
+            <dt>周样例</dt>
+            <dd><strong>未通过，参考分 75 分</strong><span>三个技能均命中，明确只有 1 年工作经验。可在「淘汰记录」中找到。</span></dd>
+          </div>
+        </dl>
+        <p>导入汇总会显示入库 3 人、通过筛选 2 人、未通过 1 人。陈样例已入库，仍需人工复核。周样例的参考分用于查看技能匹配，经验门槛决定其筛选结果。</p>
+        <p>在同一岗位重复导入这三份文件时，程序会跳过同名记录。</p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <span>BOSS 简历筛选器</span>
+    <nav aria-label="页脚导航">
+      <a href="./">返回产品首页</a>
+      <a href="https://github.com/yaoyouzhong/boss-resume-filter/blob/master/docs/BOSS%E6%8B%9B%E8%81%98%E7%B3%BB%E7%BB%9F%E6%93%8D%E4%BD%9C%E8%AF%B4%E6%98%8E-%E5%9B%BE%E6%96%87%E7%89%88.md">查看完整图文手册</a>
+    </nav>
+  </footer>
+</body>
+</html>

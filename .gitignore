@@ -55,6 +55,7 @@ build_log*.txt
 test_output.txt
 *.html
 !docs/index.html
+!docs/resume-screening-demo.html
 .last_update_check
 .update_state.json
 .update-state-*
