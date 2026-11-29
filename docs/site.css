@@ -143,6 +143,10 @@ button:focus-visible {
   text-decoration: none;
 }
 
+.tutorial-download {
+  margin-left: auto;
+}
+
 .hero {
   min-height: 720px;
   display: grid;
@@ -198,13 +202,15 @@ h3 {
 
 .hero h1 {
   margin-bottom: 18px;
+  font-size: clamp(32px, 4.4vw, 62px);
 }
 
-.hero-tagline {
-  margin-bottom: 22px;
-  font-size: clamp(22px, 2.3vw, 30px);
+.hero h1 span {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.68em;
   font-weight: 700;
-  line-height: 1.5;
+  letter-spacing: -0.02em;
 }
 
 .hero-lead {
@@ -225,6 +231,14 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 14px;
+}
+
+.hero-demo-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .button {
@@ -762,6 +776,83 @@ h3 {
   gap: 22px;
 }
 
+.tutorial {
+  width: min(800px, calc(100% - 32px));
+  margin-inline: auto;
+  padding-block: clamp(40px, 7vw, 88px) 56px;
+}
+
+.tutorial h1 {
+  margin-bottom: 18px;
+  font-size: clamp(32px, 5.4vw, 56px);
+}
+
+.tutorial h2 {
+  font-size: clamp(24px, 4vw, 34px);
+}
+
+.tutorial-intro > p {
+  max-width: 42em;
+  color: var(--muted);
+}
+
+.tutorial section {
+  margin-top: 40px;
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+
+.tutorial ol,
+.sample-downloads {
+  padding-inline-start: 1.5em;
+}
+
+.tutorial li + li {
+  margin-top: 8px;
+}
+
+.sample-downloads a {
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.tutorial blockquote {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border-inline-start: 3px solid var(--blue);
+  background: var(--soft-blue);
+}
+
+.tutorial-results {
+  margin-block: 22px 16px;
+  border-block: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.tutorial-results > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 12px;
+  padding: 13px 16px;
+}
+
+.tutorial-results > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.tutorial-results dt {
+  font-weight: 700;
+}
+
+.tutorial-results dd {
+  margin: 0;
+}
+
+.tutorial-results span {
+  display: block;
+  color: var(--muted);
+}
+
 @media (max-width: 960px) {
   .hero {
     grid-template-columns: 1fr;
@@ -813,7 +904,7 @@ h3 {
 
   .privacy-section,
   .download-section {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .privacy-copy {

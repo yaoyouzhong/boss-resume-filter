@@ -93,6 +93,33 @@ def test_github_product_landing_images_are_accessible_and_aspect_safe() -> None:
     assert "@media (prefers-reduced-motion: reduce)" in css
 
 
+def test_landing_links_to_static_tutorial_with_downloadable_sample_resumes() -> None:
+    _landing, parser = _parse_landing()
+    tutorial = "resume-screening-demo.html"
+    assert any(tag == "a" and attrs.get("href") == tutorial for tag, attrs in parser.tags)
+
+    parser = _LandingParser()
+    parser.feed((DOCS_DIR / tutorial).read_text(encoding="utf-8"))
+    assert not any(tag == "script" for tag, _attrs in parser.tags)
+    assert any(
+        tag == "link" and attrs.get("rel") == "canonical"
+        and attrs.get("href") == f"{PRODUCT_HOME_URL}{tutorial}"
+        for tag, attrs in parser.tags
+    )
+
+    downloads = [attrs for tag, attrs in parser.tags if tag == "a" and "download" in attrs]
+    assert len(downloads) == 3
+    assert {attrs["download"] for attrs in downloads} == {
+        "林样例-简历.txt", "陈样例-简历.txt", "周样例-简历.txt",
+    }
+    for attrs in downloads:
+        target = urlparse(attrs["href"])
+        assert not (target.scheme or target.netloc or target.query)
+        file = DOCS_DIR / "assets" / "user-guide" / attrs["download"]
+        assert (DOCS_DIR / unquote(target.path)).resolve() == file.resolve()
+        assert file.is_file()
+
+
 def test_product_overview_has_on_demand_accessible_video_and_download() -> None:
     _html, parser = _parse_landing()
     videos = [attrs for tag, attrs in parser.tags if tag == "video"]
