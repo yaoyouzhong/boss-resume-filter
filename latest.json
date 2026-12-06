@@ -1,35 +1,47 @@
 {
-  "version": "2.36",
+  "version": "2.37",
   "release_date": "2026-12-06",
   "downloads": {
-    "windows": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter.exe",
-    "education_windows": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/EducationCertificateTool.exe",
-    "macos": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter_mac.zip",
-    "macos_dmg": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter.dmg"
+    "windows": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter.exe",
+    "education_windows": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool.exe",
+    "macos": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter_mac.zip",
+    "macos_dmg": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter.dmg",
+    "education_macos": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool_mac.zip",
+    "education_macos_dmg": "https://github.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool.dmg"
   },
   "assets": {
     "macos_dmg": {
-      "size": 30750581,
-      "sha256": "3fb33c9e4311d819b4f6bc1ac1f86b56d2d780223e37a18e96f35514fc0d4307"
+      "size": 30753937,
+      "sha256": "1c028e1277bb8c88fd68291af59ee2a5e59c08da0ce66a62c42e56a6fb31619f"
     },
     "windows": {
-      "size": 30086411,
-      "sha256": "44ce0b8e4ab276e28e6f8b949b602dbcefac0b502ccf1425d7b69a5b395ceba1"
+      "size": 30088745,
+      "sha256": "e0cbc093e0638fd53a59032e46d8bffc54b73eb55c7ae05a7598a90c78d04ba1"
     },
     "macos": {
-      "size": 29318983,
-      "sha256": "06335597da5549c9238e961fcd43f2df9ee7c77bd6138437a7c906331cb95207"
+      "size": 29322240,
+      "sha256": "e9c3e5a48b5e371b70b43a52ae6dec128f89c388127a2aa4c1e85a0dd4d6c8ce"
+    },
+    "education_macos_dmg": {
+      "size": 26963079,
+      "sha256": "3fe4692d222d7407f92a00b783fec05151d5346ba1836300e01d6ee3a3753186"
     },
     "education_windows": {
-      "size": 26088764,
-      "sha256": "a0f282ccfb237c3e3ac59ff0f40f84b77abca7a940962680c344e32d072966a0"
+      "size": 26089498,
+      "sha256": "e84ff38742362d82bb41318d76f2c9ea1cceee6ec0a09eed07132129ed78300f"
+    },
+    "education_macos": {
+      "size": 25621413,
+      "sha256": "c73e6ecd77a7a4785c7a6921ee74135fcedea081d8bdf51dd37c58a23f1d612f"
     }
   },
-  "release_notes": "### 体验优化\n\n- **应用数据目录**：Windows 与 macOS 安装版将用户数据与程序文件分开保存，系统设置支持查看、打开和更改目录；升级时识别并校验复制旧数据，保留原目录。\n\n### 问题修复\n\n- **历史简历迁移**：升级或更改数据目录时保留历史受管简历关联及既有评估结果，长目录路径在确认提示中可完整查看。\n- **macOS 滚动体验**：改善触控板滚动、弹窗滚动和页面切换的稳定性，不让弹窗滚动干扰背景页面。\n- **macOS 本机订阅**：修复已安装 ChatGPT 或 Codex 应用时，未识别其中可用 Codex CLI 的问题。\n- **macOS 升级提醒**：修复版本相同且没有明确内容变化时仍提示更新的问题，保留正常升级及下载校验。\n- **导出与筛选说明**：Excel 分别展示实际匹配分和淘汰记录的规则参考分；复核详情与导出明确实际淘汰原因，参考分不含 AI 调整且不改变淘汰结论。\n- **复核窗口**：AI 评估完成后同步更新已打开的候选人资料、评分和操作，无需关闭后重新打开。\n- **统计刷新**：修复未打开统计页面时操作候选人产生的刷新异常，首次打开显示最新统计。",
+  "release_notes": "### 新增功能\n\n- **独立学历核验助手**：新增 Apple Silicon Mac 安装包，支持与 Windows 一致的证书图片、PDF 预览、模型配置和核验流程，无需启动 BOSS 简历筛选器。\n\n### 体验优化\n\n- **独立数据与安全存储**：Mac 版配置和偏好保存在独立应用数据目录，API Key 使用系统钥匙串；Windows 版保留现有配置和凭据。",
   "downloads_cn": {
-    "windows": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter.exe",
-    "education_windows": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/EducationCertificateTool.exe",
-    "macos": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter_mac.zip",
-    "macos_dmg": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.36/BOSS_ResumeFilter.dmg"
+    "windows": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter.exe",
+    "education_windows": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool.exe",
+    "macos": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter_mac.zip",
+    "macos_dmg": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/BOSS_ResumeFilter.dmg",
+    "education_macos": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool_mac.zip",
+    "education_macos_dmg": "https://gitee.com/yaoyouzhong/boss-resume-filter/releases/download/v2.37/EducationCertificateTool.dmg"
   }
 }
