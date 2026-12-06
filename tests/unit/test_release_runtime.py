@@ -46,7 +46,7 @@ def test_release_runtime_reexecutes_with_arguments_and_preserves_failure():
                 assert exc.code == 7
             else:
                 raise AssertionError("release runtime did not re-execute")
-        run.assert_called_once_with([str(python), str(entrypoint), "--candidate-run-id", "47645612324"])
+        run.assert_called_once_with([str(python.resolve()), str(entrypoint.resolve()), "--candidate-run-id", "47645612324"])
 
 
 def test_release_runtime_uses_prefix_even_when_python_is_a_system_symlink():

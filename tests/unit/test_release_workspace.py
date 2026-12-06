@@ -74,7 +74,7 @@ def test_selected_product_supplies_data_while_tool_modules_supply_code():
 import json
 from pathlib import Path
 import sys
-tools, product = map(Path, sys.argv[1:])
+tools, product = (Path(value).resolve() for value in sys.argv[1:])
 sys.path[:0] = [str(tools), str(tools / 'scripts')]
 from release_workspace import select_product_root
 select_product_root(product)
@@ -93,6 +93,7 @@ print(json.dumps({'product_data': True, 'independent_tool_code': True}))
 """
         result = subprocess.run(
             [sys.executable, "-c", script, str(TOOLS_DIR), str(root)],
-            cwd=TOOLS_DIR, capture_output=True, text=True, check=True,
+            cwd=TOOLS_DIR, capture_output=True, text=True, check=False,
         )
+        assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout) == {"product_data": True, "independent_tool_code": True}
