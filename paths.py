@@ -44,12 +44,15 @@ def _non_runtime_launch() -> bool:
 
 def get_default_data_dir() -> Path:
     """Default private data directory for packaged applications, never the app folder."""
+    if _standalone_education():
+        from education_tool_config import get_education_tool_default_data_dir
+        return get_education_tool_default_data_dir()
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / _APP_NAME
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA")
         root = Path(local) if local and Path(local).is_absolute() else Path.home() / "AppData" / "Local"
-        return root / (_APP_NAME if not _standalone_education() else "EducationCertificateTool")
+        return root / _APP_NAME
     return Path(__file__).parent.resolve()
 
 

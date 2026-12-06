@@ -84,8 +84,8 @@ def main(*, smoke_test: bool = False) -> None:
         standalone_education=True,
         education_api_config=EDUCATION_TOOL_API_CONFIG,
         education_api_config_path=config_path,
-        education_api_key_getter=get_education_api_key,
-        education_api_key_saver=save_education_api_key,
+        education_api_key_getter=(lambda *_args: None) if smoke_test else get_education_api_key,
+        education_api_key_saver=(lambda *_args: False) if smoke_test else save_education_api_key,
         education_pdf_recognizer=partial(
             recognize_certificate_pdf,
             text_extractor=extract_pdf_text_lightweight,
@@ -129,6 +129,8 @@ def main(*, smoke_test: bool = False) -> None:
         if expected_page is None:
             raise RuntimeError("独立工具首个业务页面未创建")
         _wait_for_smoke_layout(gui, expected_page)
+        gui.show_page_education()
+        _wait_for_smoke_layout(gui, gui.education_page)
         if not root.winfo_viewable():
             raise RuntimeError("独立工具主窗口未进入可见状态")
         root.destroy()

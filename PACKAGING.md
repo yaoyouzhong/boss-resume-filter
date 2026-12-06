@@ -9,6 +9,8 @@
 | macOS | `BOSS_ResumeFilter.app` | 应用包 |
 | macOS | `BOSS_ResumeFilter.dmg` | 安装包（用户拖拽安装） |
 | macOS | `BOSS_ResumeFilter_mac.zip` | 自动更新用 |
+| macOS arm64 | `EducationCertificateTool.app` | 独立学历核验应用 |
+| macOS arm64 | `EducationCertificateTool.dmg` / `EducationCertificateTool_mac.zip` | 拖拽安装 / 手动更新 |
 
 `build.py` 自动检测当前平台，无需额外参数。
 
@@ -31,7 +33,14 @@
 .\pack_venv\Scripts\python.exe build_education_tool.py
 ```
 
-GitHub Actions 没有本机 `pack_venv`，Windows 正式发布任务会在临时的 `actions/setup-python` 环境安装锁定的构建依赖，并使用受环境校验保护的 `build_education_tool.py --ci`。本机不能用 `--ci` 绕过隔离打包环境。
+Mac 本机使用相同的隔离打包环境：
+
+```bash
+./pack_venv/bin/python build_education_tool.py --check
+./pack_venv/bin/python build_education_tool.py
+```
+
+正式 Actions 两端沿用 `build-runtime-lock.json`，使用受环境校验保护的 `build_education_tool.py --ci`；Mac 仅构建 arm64。独立应用使用独立 Bundle ID、版本与图标，保留 ad hoc 签名；未提供 Developer ID 或公证凭证时不能宣称公证分发。v2.37 起独立工具 Mac ZIP 和 DMG 纳入同一候选 Artifact、摘要清单及双端原生验收门禁；手动安装更新，不启用 BOSS 自动更新。
 
 **体积基线（v2.11）**：Windows 使用 `--onefile` 单文件 EXE，macOS 使用 `--onedir` 生成 `.app` 后再压缩为 ZIP/DMG。两者压缩结构和平台运行库不同，Windows EXE 约 36.4MB、macOS ZIP/DMG 约 31-33MB 属正常范围；不要把 macOS 安装包较小误判为缺依赖或未重建。
 
@@ -62,11 +71,11 @@ python scripts/release_flow.py --version 2.24 \
 1. 确认事件来源为手动触发、分支为 `master`、授权文本与版本完全一致。
 2. 锁定不可变的发布提交，执行 `build.py --check --strict-changelog` 等价的完整严格门禁。
 3. Windows 和 macOS 独立并行构建，任一构建失败都不进入发布任务。
-4. 两端产物齐全后创建不可移动的 GitHub tag，建立 GitHub Draft Release，上传并校验两个 Windows EXE、macOS ZIP 和 DMG；Actions 到此结束。
-5. 本机核对 GitHub Draft 的四个附件均具备 Actions 已验证的 size 和 SHA256 元数据，随后立即将 GitHub Draft Release 转为正式版本；不再等待本机重复下载同一批附件后才公开主源。
-6. Gitee tag 就绪后自动删除其他历史版本的附件，仅保留 Release 页面和 tag；随后本机按 BOSS EXE→学历核验 EXE→ZIP→DMG 从 GitHub 下载并校验，每个附件校验完成后立即进入 Gitee 最多 2 路直连上传队列，使已下载附件的上传与下一个 GitHub 代理下载重叠。2026-09-11 使用 v2.33.1 四个真实附件按 1/2/2/1 路交叉实测，单路平均 356.984s、两路平均 139.055s，耗时减少约 61%，四轮连接失败和重试均为 0，因此默认上传并发更新为 2。保留单路回退；此结果来自当前网络环境，后续若失败率或耗时恶化应重新测量。GitHub Actions 禁止上传 Gitee 大文件。清理或上传中断不回退已经公开的 GitHub 主发布，同一命令按逐附件阶段凭证续跑。
+4. 两端产物齐全后创建不可移动的 GitHub tag，建立 GitHub Draft Release，上传并校验两个 Windows EXE 及 BOSS、学历核验助手各自的 macOS ZIP 和 DMG；Actions 到此结束。
+5. 本机核对 GitHub Draft 的全部版本规定附件均具备 Actions 已验证的 size 和 SHA256 元数据，在双端原生验收凭证与全部附件大小和 SHA256 一致、用户确认后才将 GitHub Draft Release 转为正式版本；不得重复构建验收过的原包。
+6. Gitee tag 就绪后自动删除其他历史版本的附件，仅保留 Release 页面和 tag；随后本机按版本产物清单 从 GitHub 下载并校验，每个附件校验完成后立即进入 Gitee 最多 2 路直连上传队列，使已下载附件的上传与下一个 GitHub 代理下载重叠。2026-09-11 使用 v2.33.1 四个真实附件按 1/2/2/1 路交叉实测，单路平均 356.984s、两路平均 139.055s，耗时减少约 61%，四轮连接失败和重试均为 0，因此默认上传并发更新为 2。保留单路回退；此结果来自当前网络环境，后续若失败率或耗时恶化应重新测量。GitHub Actions 禁止上传 Gitee 大文件。清理或上传中断不回退已经公开的 GitHub 主发布，同一命令按逐附件阶段凭证续跑。
 7. Gitee Release 附件齐全且 size 与 GitHub 一致后，本机生成 `latest.json` 的双源下载地址和 SHA256，提交并推送到 GitHub/Gitee `master`。
-8. 只读核验双远端分支/tag/Release/附件/清单，并实际请求八个公开下载地址和两份在线清单。
+8. 只读核验双远端分支/tag/Release/附件/清单，并实际请求所有版本规定的公开下载地址和两份在线清单。
 
 发布状态写入 `.release_state.json`，记录 Actions run、每个阶段的开始/结束时间、耗时、尝试次数、每个附件的 GitHub 下载与 Gitee 上传状态和脱敏错误；同一份可读时间线追加到 `logs/release-vX.Y.log`。正式发布失败时保留候选分支，只有最终线上验收通过后才清理。相同产品代码指纹已经通过回归时，纯发布文案调整复用该测试证据；代码、依赖、测试或构建输入变化时自动恢复完整回归。
 
@@ -94,7 +103,7 @@ Release 页面最终包含：
 `latest.json` 字段说明：
 - `downloads`：GitHub 下载链接（国际）
 - `downloads_cn`：Gitee 下载链接（国内优先，`updater.py` 优先使用此字段）
-- `assets`：产物元数据（`size` 和 `sha256`），v2.32 起记录两个 Windows EXE、macOS ZIP 和 DMG；BOSS 自动更新仍只使用主程序 EXE 和 macOS ZIP
+- `assets`：产物元数据（`size` 和 `sha256`），v2.32 起记录两个 Windows EXE 及 BOSS、学历核验助手各自的 macOS ZIP 和 DMG；BOSS 自动更新仍只使用主程序 EXE 和 macOS ZIP
 
 ---
 

@@ -3,7 +3,7 @@ BOSS 简历筛选器 - 图形界面版本
 优化：浏览器状态检测 + 进度条 + 数据安全性 + UI 细节增强
 """
 
-__version__ = "2.36"
+__version__ = "2.37"
 
 
 from codex_adapter import has_model_credentials
@@ -869,7 +869,7 @@ class BossFilterGUI:
         )
         self._start_with_settings = bool(start_with_settings)
         if standalone_education:
-            self.root.title("学历与学位证书核验助手")
+            self.root.title(f"学历与学位证书核验助手 v{__version__}")
         else:
             self.root.title(f"BOSS 简历筛选器 v{__version__} - 智能候选人筛选工具")
 
@@ -5421,9 +5421,11 @@ class BossFilterGUI:
     ) -> None:
         """记录学历核验的浏览器错误，便于定位无控制台 EXE 的失败原因。"""
         try:
+            from education_tool_config import get_education_tool_default_data_dir
             log_dir = (
-                Path(os.environ.get("LOCALAPPDATA") or Path.home())
-                / "EducationCertificateTool"
+                get_education_tool_default_data_dir()
+                if getattr(self, "standalone_education", False)
+                else BASE_DIR / "logs"
             )
             log_dir.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -89,20 +89,12 @@ def _release_artifacts(version_or_tag: str) -> tuple[str, ...]:
 
 def _windows_release_artifacts(version_or_tag: str) -> tuple[str, ...]:
     """Return Windows artifacts, including the standalone tool from v2.32."""
-    return tuple(
-        name
-        for key, name in build._release_asset_items(version_or_tag)
-        if key in {"windows", "education_windows"}
-    )
+    return build._release_platform_asset_names(version_or_tag, "windows")
 
 
 def _macos_release_artifacts(version_or_tag: str) -> tuple[str, ...]:
     """Return macOS installer and update artifacts."""
-    return tuple(
-        name
-        for key, name in build._release_asset_items(version_or_tag)
-        if key in {"macos", "macos_dmg"}
-    )
+    return build._release_platform_asset_names(version_or_tag, "macos")
 
 
 class ReleaseAutomationError(RuntimeError):

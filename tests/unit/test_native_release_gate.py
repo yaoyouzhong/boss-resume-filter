@@ -17,7 +17,7 @@ import release_flow
 
 def _assets():
     return {name: {"size": 5, "sha256": "a" * 64}
-            for names in build_runtime.ASSETS.values() for name in names}
+            for names in build_runtime.assets_for_version("2.36").values() for name in names}
 
 
 def _approved_receipt():
@@ -66,19 +66,19 @@ def test_build_runtime_lock_and_manifest_reject_modified_or_wrong_tree():
     assert build_runtime.script_patchlevel("package require -exact Tk  9.0.4\n", "tk") == "9.0.4"
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        for name in build_runtime.ASSETS["macos"]:
+        for name in build_runtime.assets_for_version("2.36")["macos"]:
             (root / name).write_bytes(b"synthetic")
         manifest = {
             "schema": 1, "platform": "macos", "source_sha": "a" * 40,
             "source_tree": "b" * 40, "runtime": lock["macos"],
             "assets": {n: {"size": (root / n).stat().st_size, "sha256": build_runtime.sha256(root / n)}
-                       for n in build_runtime.ASSETS["macos"]},
+                       for n in build_runtime.assets_for_version("2.36")["macos"]},
         }
         (root / "runtime-macos.json").write_text(json.dumps(manifest))
-        build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"])
-        _expect_error(lambda: build_runtime.verify_staged_manifests(root, "a"*40, "c"*40, ["macos"]), "source identity")
+        build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"], version="2.36")
+        _expect_error(lambda: build_runtime.verify_staged_manifests(root, "a"*40, "c"*40, ["macos"], version="2.36"), "source identity")
         (root / "BOSS_ResumeFilter.dmg").write_bytes(b"modified")
-        _expect_error(lambda: build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"]), "manifest")
+        _expect_error(lambda: build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"], version="2.36"), "manifest")
 
 
 def test_native_candidate_is_build_only_and_requires_exact_branch():
@@ -174,3 +174,41 @@ def test_flow_pending_native_acceptance_never_cleans_or_remerges():
         merge.assert_not_called()
         clean.assert_not_called()
         dispatch.assert_not_called()
+
+def test_v237_requires_all_six_artifacts_and_rejects_missing_mac_education_receipt():
+    import build
+    names = build_runtime.assets_for_version("2.37")
+    assert len(names["windows"]) == 2 and len(names["macos"]) == 4
+    assert "EducationCertificateTool.dmg" not in build_runtime.assets_for_version("2.36")["macos"]
+    assert release_ci._macos_release_artifacts("2.37") == names["macos"]
+    assert build._downloads_cn_key("EducationCertificateTool.dmg") == "education_macos_dmg"
+    assert build._release_downloads("2.37")["education_macos"].endswith("/EducationCertificateTool_mac.zip")
+    assets = {name: {"size": 5, "sha256": "a" * 64} for group in names.values() for name in group}
+    receipt = acceptance.template("2.37", "b" * 40, "c" * 40, assets)
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "receipt.json"
+        for platform in receipt["platforms"].values():
+            platform.update(status="pass", evidence="synthetic test")
+        path.write_text(json.dumps(receipt))
+        assert acceptance.verify_receipt(path, "2.37", "b" * 40, "c" * 40, assets) == receipt
+        del receipt["platforms"]["macos"]["verified_assets"]["EducationCertificateTool.dmg"]
+        path.write_text(json.dumps(receipt))
+        _expect_error(lambda: acceptance.verify_receipt(path, "2.37", "b" * 40, "c" * 40, assets), "实测附件身份不一致")
+
+
+def test_v237_staged_manifest_requires_both_education_mac_packages():
+    names = build_runtime.assets_for_version("2.37")["macos"]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in names:
+            (root / name).write_bytes(b"synthetic")
+        manifest = {
+            "schema": 1, "platform": "macos", "source_sha": "a" * 40,
+            "source_tree": "b" * 40, "runtime": build_runtime.read_lock()["macos"],
+            "assets": {n: {"size": (root / n).stat().st_size, "sha256": build_runtime.sha256(root / n)} for n in names},
+        }
+        (root / "runtime-macos.json").write_text(json.dumps(manifest))
+        build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"], version="2.37")
+        del manifest["assets"]["EducationCertificateTool_mac.zip"]
+        (root / "runtime-macos.json").write_text(json.dumps(manifest))
+        _expect_error(lambda: build_runtime.verify_staged_manifests(root, "a"*40, "b"*40, ["macos"], version="2.37"), "manifest")

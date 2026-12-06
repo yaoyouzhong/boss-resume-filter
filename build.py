@@ -507,10 +507,10 @@ def clean_dist():
                         sys.exit(1)
 
 
-def _create_mac_zip():
+def _create_mac_zip(app_name="BOSS_ResumeFilter"):
     """创建 macOS ZIP 包（用于自动更新）"""
-    app_dir = DIST_DIR / "BOSS_ResumeFilter.app"
-    zip_path = DIST_DIR / "BOSS_ResumeFilter_mac.zip"
+    app_dir = DIST_DIR / f"{app_name}.app"
+    zip_path = DIST_DIR / f"{app_name}_mac.zip"
 
     if not app_dir.exists():
         print(f"[错误] .app 不存在：{app_dir}")
@@ -543,10 +543,10 @@ def _create_mac_zip():
     return zip_path
 
 
-def _create_mac_dmg():
+def _create_mac_dmg(app_name="BOSS_ResumeFilter", volume_name="BOSS简历筛选器"):
     """创建 macOS DMG 安装包（标准布局：.app 在左，Applications 在右）"""
-    app_dir = DIST_DIR / "BOSS_ResumeFilter.app"
-    dmg_path = DIST_DIR / "BOSS_ResumeFilter.dmg"
+    app_dir = DIST_DIR / f"{app_name}.app"
+    dmg_path = DIST_DIR / f"{app_name}.dmg"
 
     if not app_dir.exists():
         print(f"[错误] .app 不存在：{app_dir}")
@@ -570,7 +570,7 @@ def _create_mac_dmg():
         'files': [str(app_dir)],
         'symlinks': {'Applications': '/Applications'},
         'icon_locations': {
-            'BOSS_ResumeFilter.app': (140, 200),
+            f"{app_name}.app": (140, 200),
             'Applications': (500, 200),
         },
         'icon_size': 100,
@@ -583,7 +583,7 @@ def _create_mac_dmg():
 
     dmgbuild.build_dmg(
         filename=str(dmg_path),
-        volume_name='BOSS简历筛选器',
+        volume_name=volume_name,
         settings=settings,
     )
 
@@ -2423,6 +2423,11 @@ _EDUCATION_TOOL_RELEASE_ASSET = (
     "EducationCertificateTool.exe",
 )
 _EDUCATION_TOOL_FIRST_RELEASE = (2, 32, 0)
+_EDUCATION_MAC_FIRST_RELEASE = (2, 37, 0)
+_EDUCATION_MAC_RELEASE_ASSETS = (
+    ("education_macos", "EducationCertificateTool_mac.zip"),
+    ("education_macos_dmg", "EducationCertificateTool.dmg"),
+)
 
 
 def _release_version_tuple(version_or_tag) -> tuple[int, int, int]:
@@ -2444,7 +2449,18 @@ def _release_asset_items(version_or_tag) -> tuple[tuple[str, str], ...]:
     items = list(_BASE_RELEASE_ASSETS)
     if _release_includes_education_tool(version_or_tag):
         items.insert(1, _EDUCATION_TOOL_RELEASE_ASSET)
+    if _release_version_tuple(version_or_tag) >= _EDUCATION_MAC_FIRST_RELEASE:
+        items.extend(_EDUCATION_MAC_RELEASE_ASSETS)
     return tuple(items)
+
+
+def _release_platform_asset_names(version_or_tag, platform_name):
+    """Return platform-specific filenames from the same versioned contract."""
+    keys = {
+        "windows": {"windows", "education_windows"},
+        "macos": {"macos", "macos_dmg", "education_macos", "education_macos_dmg"},
+    }[platform_name]
+    return tuple(name for key, name in _release_asset_items(version_or_tag) if key in keys)
 
 
 def _release_asset_names_for_version(version_or_tag) -> tuple[str, ...]:
@@ -2913,15 +2929,9 @@ def _gitee_asset_can_reuse_github_metadata(filename, gitee_asset, github_asset):
 def _release_asset_key(path_or_name):
     """Map release artifact filename to latest.json assets key."""
     name = Path(path_or_name).name
-    if name == "BOSS_ResumeFilter.exe":
-        return "windows"
-    if name == "EducationCertificateTool.exe":
-        return "education_windows"
-    if name == "BOSS_ResumeFilter_mac.zip":
-        return "macos"
-    if name == "BOSS_ResumeFilter.dmg":
-        return "macos_dmg"
-    return None
+    return next((key for key, filename in (
+        *_BASE_RELEASE_ASSETS, _EDUCATION_TOOL_RELEASE_ASSET, *_EDUCATION_MAC_RELEASE_ASSETS
+    ) if filename == name), None)
 
 
 def _current_platform_update_artifact_names():
@@ -2934,17 +2944,11 @@ def _current_platform_update_artifact_names():
 def _release_asset_metadata(extra_paths=None, version=None):
     """Build update metadata for current-platform artifacts plus explicitly provided files."""
     version = version or _read_version()
-    if IS_WIN:
-        assets = {"windows": DIST_DIR / "BOSS_ResumeFilter.exe"}
-        if _release_includes_education_tool(version):
-            assets["education_windows"] = DIST_DIR / "EducationCertificateTool.exe"
-    elif IS_MAC:
-        assets = {
-            "macos": DIST_DIR / "BOSS_ResumeFilter_mac.zip",
-            "macos_dmg": DIST_DIR / "BOSS_ResumeFilter.dmg",
-        }
-    else:
-        assets = {}
+    platform_name = "windows" if IS_WIN else "macos" if IS_MAC else None
+    assets = {
+        _release_asset_key(name): DIST_DIR / name
+        for name in (_release_platform_asset_names(version, platform_name) if platform_name else ())
+    }
 
     for path in extra_paths or []:
         key = _release_asset_key(path)
@@ -3749,12 +3753,12 @@ def _gh_release(version, release_title, release_notes, progress=None,
 
     # 按平台选择上传的文件
     if IS_MAC:
-        dmg = DIST_DIR / "BOSS_ResumeFilter.dmg"
-        mac_zip = DIST_DIR / "BOSS_ResumeFilter_mac.zip"
-        artifacts = [(dmg, "DMG"), (mac_zip, "Mac-ZIP")]
+        artifacts = [(DIST_DIR / "BOSS_ResumeFilter.dmg", "DMG"),
+                     (DIST_DIR / "BOSS_ResumeFilter_mac.zip", "Mac-ZIP")]
+        if _release_version_tuple(version) >= _EDUCATION_MAC_FIRST_RELEASE:
+            artifacts.extend((DIST_DIR / name, name) for _, name in _EDUCATION_MAC_RELEASE_ASSETS)
     else:
-        exe = DIST_DIR / "BOSS_ResumeFilter.exe"
-        artifacts = [(exe, "EXE")]
+        artifacts = [(DIST_DIR / "BOSS_ResumeFilter.exe", "EXE")]
 
     # 检查 gh CLI
     r = subprocess.run(["gh", "--version"], capture_output=True, cwd=BASE_DIR)
@@ -3926,7 +3930,7 @@ def _gh_release(version, release_title, release_notes, progress=None,
                 if key in {"windows", "education_windows"}
             ]
             if IS_MAC
-            else ["BOSS_ResumeFilter_mac.zip", "BOSS_ResumeFilter.dmg"]
+            else list(_release_platform_asset_names(version, "macos"))
         )
         if need_ci:
             _sub('等待 CI 完成并上传对端产物到 GitHub...')
@@ -4266,12 +4270,7 @@ def _trigger_cross_platform_ci(tag, old_tag_commit=None):
             need_ci: 是否需要等待 CI 构建对端产物
             old_assets_info: 旧产物的 {文件名: {size, updatedAt}}，用于后续校验
     """
-    if IS_MAC:
-        opposite_assets = ["BOSS_ResumeFilter.exe"]
-        if _release_includes_education_tool(tag):
-            opposite_assets.append("EducationCertificateTool.exe")
-    else:
-        opposite_assets = ["BOSS_ResumeFilter_mac.zip", "BOSS_ResumeFilter.dmg"]
+    opposite_assets = list(_release_platform_asset_names(tag, "windows" if IS_MAC else "macos"))
 
     # 1. 判断是否需要重建对端（按需重建）
     changed_files = _get_changed_files_since_tag(old_tag_commit)
@@ -4898,17 +4897,10 @@ def _gitee_upload_artifacts(version, release_title, release_notes, artifact_path
 
 def _gitee_upload_local(version, release_title, release_notes, release_cache=None):
     """Upload the artifacts built on the current local platform to Gitee."""
-    if IS_MAC:
-        artifacts = [
-            DIST_DIR / "BOSS_ResumeFilter_mac.zip",
-            DIST_DIR / "BOSS_ResumeFilter.dmg",
-        ]
-        workers = 2
-    else:
-        artifacts = [DIST_DIR / "BOSS_ResumeFilter.exe"]
-        if _release_includes_education_tool(version):
-            artifacts.append(DIST_DIR / "EducationCertificateTool.exe")
-        workers = 1
+    artifacts = [DIST_DIR / name for name in _release_platform_asset_names(
+        version, "macos" if IS_MAC else "windows"
+    )]
+    workers = 2 if IS_MAC else 1
     return _gitee_upload_artifacts(
         version,
         release_title,
@@ -4921,8 +4913,9 @@ def _gitee_upload_local(version, release_title, release_notes, release_cache=Non
 
 def _downloads_cn_key(filename):
     """文件名 → downloads_cn 字典 key。"""
-    if Path(filename).name == "EducationCertificateTool.exe":
-        return "education_windows"
+    key = _release_asset_key(filename)
+    if key:
+        return key
     if filename.endswith(".exe"):
         return "windows"
     if filename.endswith("_mac.zip"):
@@ -5067,7 +5060,7 @@ def _sync_gitee_from_github(version, release_title, release_notes, need_wait=Fal
         if _release_includes_education_tool(version):
             opposite_assets.append("EducationCertificateTool.exe")
     else:
-        opposite_assets = ["BOSS_ResumeFilter_mac.zip", "BOSS_ResumeFilter.dmg"]
+        opposite_assets = list(_release_platform_asset_names(tag, "macos"))
     downloads_cn = {}
 
     if need_wait:
@@ -5652,7 +5645,7 @@ def main():
                 if IS_MAC:
                     opposite = ["BOSS_ResumeFilter.exe"]
                 else:
-                    opposite = ["BOSS_ResumeFilter_mac.zip", "BOSS_ResumeFilter.dmg"]
+                    opposite = list(_release_platform_asset_names(tag, "macos"))
                 present = {n: current_assets[n] for n in opposite if n in current_assets}
                 if present:
                     progress.sub(f'删除对端旧产物: {", ".join(present.keys())}')

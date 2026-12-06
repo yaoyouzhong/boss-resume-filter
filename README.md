@@ -8,7 +8,7 @@
 
 **[用三份合成简历试筛](docs/resume-screening-demo.md)** · [看 56 秒演示](https://yaoyouzhong.github.io/boss-resume-filter/#demo) · [图文手册](docs/BOSS招聘系统操作说明-图文版.md)
 
-> 当前发布版本：v2.36 应用数据目录与双端稳定性优化（版本号 v2.36）
+> 当前发布版本：v2.37 学历核验助手支持 macOS（版本号 v2.37）
 
 **English.** BOSS Resume Filter is an open-source, local-first resume screening desktop app for recruiters on Windows and macOS. It supports screening recommended candidates from BOSS Zhipin, batch PDF and Word resume import, rule-based scoring, optional AI assessment, and human review. The [sample screening walkthrough](docs/resume-screening-demo.md) uses synthetic resumes and runs without a BOSS Zhipin account or AI credentials. [Latest release](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest)
 
@@ -60,6 +60,7 @@
 |---|---|
 | **Windows** | 下载 [BOSS_ResumeFilter.exe](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.exe)，双击启动 |
 | **Windows 独立证书核验** | 只需学历与学位核验时，下载 [EducationCertificateTool.exe](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/EducationCertificateTool.exe)，双击启动 |
+| **macOS 独立证书核验（Apple Silicon）** | 下载 [EducationCertificateTool.dmg](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/EducationCertificateTool.dmg)，将应用拖入 Applications |
 | **macOS** | 下载 [BOSS_ResumeFilter.dmg](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.dmg)，将 App 拖入 Applications；首次打开时右键选择「打开」 |
 | **国内镜像** | GitHub 下载较慢时，使用 [Gitee Release](https://gitee.com/yaoyouzhong/boss-resume-filter/releases) |
 
@@ -212,6 +213,16 @@ python education_tool.py
 
 README 只保留最近三个版本的摘要；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+### v2.37 学历核验助手支持 macOS
+
+**新增功能**
+
+- **独立学历核验助手**：新增 Apple Silicon Mac 安装包，支持与 Windows 一致的证书图片、PDF 预览、模型配置和核验流程，无需启动 BOSS 简历筛选器。
+
+**体验优化**
+
+- **独立数据与安全存储**：Mac 版配置和偏好保存在独立应用数据目录，API Key 使用系统钥匙串；Windows 版保留现有配置和凭据。
+
 ### v2.36 应用数据目录与双端稳定性优化
 
 **体验优化**
@@ -238,31 +249,6 @@ README 只保留最近三个版本的摘要；完整历史见 [CHANGELOG.md](CHA
 - **证书操作**：突出当前可执行步骤，支持通过键盘旋转预览，长提示随窗口宽度调整显示。
 - **消息反馈**：错误和警告保留至关闭或被新消息替换，连续查看候选人提示时减少重复等待。
 
-### v2.34 证书批量核验流程升级
-
-<details>
-<summary>展开更新详情</summary>
-
-**新增功能**
-- **分批验证与补交**：优先提交已就绪证书，待核对记录不再阻塞其他记录；核对完成后可继续补交，自动跳过已提交及已完成记录。
-- **重复证书提醒**：按证书类型和编号提示疑似重复，保留记录供核对，修改或移除后自动更新提醒。
-- **识别停止**：识别时可直接在第 1 步按钮停止本轮识别，保留已完成结果。
-
-**体验优化**
-- **关键信息优先识别**：优先识别学历与学位证书的姓名、编号和类型，学校、专业不清晰时留空，减少附属信息反复识别带来的等待。
-- **人工复核与修改保护**：明确提示需要核对的关键信息，重新识别保留人工修正值，并提示差异。
-- **识别等待控制**：显示识别阶段和耗时，限制单份证书的累计等待时间，超时后可人工填写或重新识别。
-- **队列与流程操作**：支持 Ctrl+A 全选和所选记录批量识别、验证；简化三步按钮，识别提示统一中文并支持展开查看，优化操作区间距及截图提示。
-- **连续核验与页面恢复**：多批提交复用同一 Chrome，长时间等待扫码时持续检查结果，短暂连接故障自动尝试恢复；页面关闭后可重新提交未完成记录。
-
-**问题修复**
-- **结果与证书对应**：加强结果页和截图的姓名、编号及证书类型检查，修改关键信息后解除旧页面关联，避免沿用不对应的结果。
-
-</details>
-
-### v2.33.3 及更早版本
-
-> 完整版本历史见 [CHANGELOG.md](CHANGELOG.md)
 
 ## 开发与验证
 
@@ -278,7 +264,7 @@ python tests/test_import.py
 
 ```text
 boss-resume-filter/
-├── gui_main.py            # 图形界面主程序（v2.36）
+├── gui_main.py            # 图形界面主程序（v2.37）
 ├── gui_*_page.py          # 首页、配置、运行、结果、统计、设置、学历页面
 ├── gui_candidate_*.py     # 候选人查看、复核、待办、菜单与状态表单
 ├── gui_*_support.py       # 导航、滚动、输入、反馈、控件和布局支持
