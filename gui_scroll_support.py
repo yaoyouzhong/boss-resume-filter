@@ -1,4 +1,4 @@
-"""Cross-platform Canvas scrolling and macOS Cocoa touchpad support."""
+"""Cross-platform Canvas scrolling through Tk wheel and touchpad events."""
 from __future__ import annotations
 
 import sys
@@ -14,7 +14,6 @@ class ScrollSupportHost(Protocol):
 
     root: tk.Misc
     current_page_index: int
-    _over_text_widget: bool
     config_canvas: tk.Canvas
     run_canvas: tk.Canvas
     education_canvas: tk.Canvas
@@ -22,17 +21,14 @@ class ScrollSupportHost(Protocol):
 
 
 class ScrollSupport:
-    """Own generic scroll containers, wheel binding, routing, and Cocoa hook state."""
-
-    _cocoa_hook_installed = False
-    _cocoa_refs: dict[str, Any] = {}
+    """Own generic scroll containers, wheel binding and Tk event routing."""
 
     def __init__(self, host: ScrollSupportHost) -> None:
         self.host = host
 
     @staticmethod
     def delta_to_units(delta: int | float) -> int:
-        """Normalize Windows wheel and macOS touchpad deltas to Canvas units."""
+        """Normalize ordinary Windows/macOS wheel deltas to Canvas units."""
         if sys.platform == "darwin":
             return -1 if delta > 0 else 1
         return int(-1 * (delta / 120))
@@ -164,10 +160,15 @@ class ScrollSupport:
             tk.Listbox,
         )
 
+        def on_touchpad(event: tk.Event) -> str | None:
+            return self._scroll_touchpad_canvas(event, canvas)
+
         def bind_recursive(widget: tk.Misc) -> None:
-            if isinstance(widget, skip_types) or hasattr(widget, "identify_region"):
+            if isinstance(widget, (tk.Toplevel, *skip_types)) or hasattr(widget, "identify_region"):
                 return
             widget.bind("<MouseWheel>", on_wheel)
+            if not self._uses_native_scroll(widget):
+                self._bind_touchpad(widget, on_touchpad)
             if sys.platform != "win32":
                 widget.bind("<Button-4>", on_wheel)
                 widget.bind("<Button-5>", on_wheel)
@@ -175,129 +176,76 @@ class ScrollSupport:
                 bind_recursive(child)
 
         canvas.bind("<MouseWheel>", on_wheel)
+        self._bind_touchpad(canvas, on_touchpad)
         if sys.platform != "win32":
             canvas.bind("<Button-4>", on_wheel)
             canvas.bind("<Button-5>", on_wheel)
         bind_recursive(parent_frame)
         canvas._mousewheel_bound = True
 
-    def setup_cocoa_scroll_hook(self) -> None:
-        """Install the macOS Tk 9 Cocoa touchpad hook, with silent fallback."""
-        if ScrollSupport._cocoa_hook_installed:
+    @staticmethod
+    def _touchpad_vertical_delta(raw_delta: Any) -> int:
+        """Tk 9 packs signed X/Y 16-bit deltas into a single %D integer."""
+        try:
+            vertical = int(raw_delta) & 0xFFFF
+        except (ValueError, TypeError, OverflowError):
+            return 0
+        return vertical - 0x10000 if vertical >= 0x8000 else vertical
+
+    @staticmethod
+    def _bind_touchpad(widget: tk.Misc, callback: Any, *, global_binding: bool = False) -> None:
+        """Use Tk's native event loop; never call Tk from a foreign native callback."""
+        if tk.TkVersion < 9.0:
             return
         try:
-            import ctypes
-            import ctypes.util
+            if global_binding:
+                widget.bind_all("<TouchpadScroll>", callback, add="+")
+            else:
+                widget.bind("<TouchpadScroll>", callback, add="+")
+        except tk.TclError:
+            # Some Tk builds do not implement this event. Keep wheel/scrollbars.
+            return
 
-            objc_path = ctypes.util.find_library("objc")
-            if not objc_path:
-                return
-            objc = ctypes.cdll.LoadLibrary(objc_path)
-            objc.sel_registerName.restype = ctypes.c_void_p
-            objc.sel_registerName.argtypes = [ctypes.c_char_p]
-            objc.objc_getClass.restype = ctypes.c_void_p
-            objc.objc_getClass.argtypes = [ctypes.c_char_p]
-            objc.class_getInstanceMethod.restype = ctypes.c_void_p
-            objc.class_getInstanceMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-            objc.method_getImplementation.restype = ctypes.c_void_p
-            objc.method_getImplementation.argtypes = [ctypes.c_void_p]
-            objc.method_setImplementation.restype = ctypes.c_void_p
-            objc.method_setImplementation.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-            objc.objc_msgSend.restype = ctypes.c_void_p
-            objc.objc_msgSend.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-            ]
+    def bind_global_touchpad(self) -> None:
+        self._bind_touchpad(self.host.root, self.on_touchpad_scroll, global_binding=True)
 
-            sel_scroll = objc.sel_registerName(b"scrollWheel:")
-            sel_shared = objc.sel_registerName(b"sharedApplication")
-            sel_keywin = objc.sel_registerName(b"keyWindow")
-            sel_cv = objc.sel_registerName(b"contentView")
-            sel_super = objc.sel_registerName(b"superview")
-            sel_is_kind = objc.sel_registerName(b"isKindOfClass:")
-            sel_delta_y = objc.sel_registerName(b"scrollingDeltaY")
-            cls_nsapp = objc.objc_getClass(b"NSApplication")
-            cls_nsview = objc.objc_getClass(b"NSView")
-            cls_nssv = objc.objc_getClass(b"NSScrollView")
-            if not all([cls_nsapp, cls_nsview, cls_nssv]):
-                return
+    @staticmethod
+    def _uses_native_scroll(widget: tk.Misc) -> bool:
+        return isinstance(widget, (
+            tk.Text, tk.Entry, ttk.Entry, tk.Listbox, tk.Scrollbar,
+            ttk.Scrollbar, tk.Spinbox, ttk.Spinbox, ttk.Combobox, ttk.Treeview,
+        )) or hasattr(widget, "identify_region")
 
-            app = objc.objc_msgSend(cls_nsapp, sel_shared, None)
-            if not app:
-                self.host.root.after(1000, self.setup_cocoa_scroll_hook)
-                return
-            key_window = objc.objc_msgSend(app, sel_keywin, None)
-            if not key_window:
-                self.host.root.after(1000, self.setup_cocoa_scroll_hook)
-                return
-            content_view = objc.objc_msgSend(key_window, sel_cv, None)
-            if not content_view:
-                self.host.root.after(1000, self.setup_cocoa_scroll_hook)
-                return
+    def _scroll_touchpad_canvas(self, event: tk.Event, canvas: tk.Canvas) -> str | None:
+        # Keep native Text, Treeview, etc. class handlers and horizontal gestures.
+        widget = getattr(event, "widget", None)
+        if widget is None or self._uses_native_scroll(widget):
+            return None
+        vertical = self._touchpad_vertical_delta(getattr(event, "delta", 0))
+        if not vertical:
+            return None
+        try:
+            # Canvas only supports units/pages. A precise event is not a
+            # whole wheel notch: move by its fraction of the scroll region.
+            region = canvas.tk.splitlist(canvas.cget("scrollregion"))
+            if len(region) == 4:
+                span = float(region[3]) - float(region[1])
+                first, last = canvas.yview()
+                if span > 0 and last - first < 1:
+                    canvas.yview_moveto(first - vertical / span)
+        except (tk.TclError, ValueError, TypeError):
+            return None
+        return "break"
 
-            try:
-                objc.objc_msgSend_fpret.restype = ctypes.c_double
-                objc.objc_msgSend_fpret.argtypes = [
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                ]
-                msg_send_double = objc.objc_msgSend_fpret
-            except AttributeError:
-                msg_send_double = ctypes.CFUNCTYPE(
-                    ctypes.c_double,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                )(objc.objc_msgSend)
-            msg_send_is_kind = ctypes.CFUNCTYPE(
-                ctypes.c_bool,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-            )(objc.objc_msgSend)
-            ScrollSupport._cocoa_refs["app"] = app
-            ScrollSupport._cocoa_refs["content_view"] = content_view
-            scroll_callback_type = ctypes.CFUNCTYPE(
-                None,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-            )
-
-            def cocoa_scroll_impl(view: Any, _command: Any, event: Any) -> None:
-                try:
-                    if getattr(self.host, "_over_text_widget", False):
-                        return
-                    current_view = view
-                    for _ in range(10):
-                        superview = objc.objc_msgSend(current_view, sel_super, None)
-                        if not superview:
-                            break
-                        if msg_send_is_kind(superview, sel_is_kind, cls_nssv):
-                            return
-                        current_view = superview
-                    delta_y = msg_send_double(event, sel_delta_y)
-                    if delta_y == 0:
-                        return
-                    self._current_page_canvas(include_settings=True).yview_scroll(
-                        -1 if delta_y > 0 else 1,
-                        "units",
-                    )
-                except Exception:
-                    pass
-
-            scroll_callback = scroll_callback_type(cocoa_scroll_impl)
-            callback_pointer = ctypes.cast(scroll_callback, ctypes.c_void_p).value
-            method = objc.class_getInstanceMethod(cls_nsview, sel_scroll)
-            if not method:
-                return
-            original_implementation = objc.method_getImplementation(method)
-            objc.method_setImplementation(method, callback_pointer)
-            ScrollSupport._cocoa_refs["callback"] = scroll_callback
-            ScrollSupport._cocoa_refs["orig_impl"] = original_implementation
-            ScrollSupport._cocoa_hook_installed = True
-        except Exception:
-            pass
+    def on_touchpad_scroll(self, event: tk.Event) -> str | None:
+        """Route only the event's owning Canvas; never an underlying modal page."""
+        widget = getattr(event, "widget", None)
+        if widget is None or self._uses_native_scroll(widget):
+            return None
+        target = self._canvas_for_widget(widget, stop_at_toplevel=True)
+        if target is None:
+            return None
+        return self._scroll_touchpad_canvas(event, target)
 
     def on_mousewheel(self, event: tk.Event) -> str | None:
         """Route a global wheel event to its owning or current page Canvas."""
@@ -347,7 +295,7 @@ class ScrollSupport:
         )
         return tuple(canvas for canvas in canvases if canvas is not None)
 
-    def _canvas_for_widget(self, widget: tk.Misc) -> tk.Canvas | None:
+    def _canvas_for_widget(self, widget: tk.Misc, *, stop_at_toplevel: bool = False) -> tk.Canvas | None:
         """Walk a widget's parents to find its owning page Canvas."""
         canvases = self._known_canvases()
         if widget in canvases:
@@ -355,6 +303,8 @@ class ScrollSupport:
         try:
             current: tk.Misc | None = widget
             while current is not None:
+                if stop_at_toplevel and isinstance(current, tk.Toplevel):
+                    return None
                 parent = current.master
                 if parent in canvases:
                     return parent

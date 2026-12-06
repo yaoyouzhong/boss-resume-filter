@@ -291,10 +291,6 @@ def build_config_page_steps(
         self._hide_requirement_hint()
     self.requirement_text.bind('<<Paste>>', _on_paste, add='+')
 
-    # Text 控件 Enter/Leave 绑定，防止页面滚动干扰 Text 自身滚动
-    self.requirement_text.bind('<Enter>', lambda e: setattr(self, '_over_text_widget', True))
-    self.requirement_text.bind('<Leave>', lambda e: setattr(self, '_over_text_widget', False))
-
     self.input_support.bind_text_context_menu(self.requirement_text)
 
     # 解析按钮

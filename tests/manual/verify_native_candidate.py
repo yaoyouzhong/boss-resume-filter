@@ -195,6 +195,11 @@ def main():
             assert len(app.stats_tree.get_children()) == len(dashboard["rows"])
             assert app._stats_tree_fingerprint is not None
             print("PASS first stats page renders current dashboard and cache")
+            # This test recreates a root in the same Python process, unlike a
+            # real app restart. Retire the old interpreter's scheduled scripts
+            # so they cannot run during the following root's event loop.
+            for timer in root.tk.splitlist(root.tk.call("after", "info")):
+                root.tk.call("after", "cancel", timer)
             app.on_closing()
             root = tk.Tk()
             root.report_callback_exception = lambda kind, value, trace: errors.append(str(value))
@@ -214,7 +219,7 @@ def main():
                 default = location_root / "default"
                 target = location_root / "destination"
                 target.mkdir()
-                long_target = location_root / ("destination_" + "long_path_" * 9) / ("nested_" * 8)
+                long_target = location_root.joinpath(*(f"level-{i:02d}-" + "long_path_" * 7 for i in range(1, 10)))
                 with (
                     patch.object(paths, "_frozen_desktop", return_value=True),
                     patch.object(paths, "get_default_data_dir", return_value=default),
@@ -230,6 +235,21 @@ def main():
                     with patch.object(gui_main, "_open_containing_folder") as open_folder:
                         buttons["打开数据目录"].invoke()
                     open_folder.assert_called_once_with(str(sandbox / "job_config.json"))
+                    # For Tk 9 exercise the actual native scroll event, including
+                    # on an ordinary settings Canvas and a nested modal Text.
+                    if tk.TkVersion >= 9.0:
+                        canvas = app.api_canvas
+                        canvas.yview_moveto(0)
+                        root.update_idletasks()
+                        before_scroll = canvas.yview()
+                        assert before_scroll[1] < 1
+                        for _ in range(3):
+                            canvas.event_generate("<TouchpadScroll>", delta=0xFFEC)
+                        assert before_scroll[0] < canvas.yview()[0] < 1
+                        after_scroll = canvas.yview()
+                        canvas.event_generate("<TouchpadScroll>", delta=0x10000)
+                        assert canvas.yview() == after_scroll
+                        print("PASS Tk9 settings Canvas routes native touchpad delta, horizontal-only no-op")
                     # Show the real confirmation and inspect its wrapped/scrollable
                     # detail before invoking Cancel, so no path can be silently lost.
                     inspected = []
@@ -247,16 +267,31 @@ def main():
                             assert str(sandbox) in detail_widget.get("1.0", "end")
                             assert str(long_target) in detail_widget.get("1.0", "end")
                             assert detail_widget.cget("wrap") == "word"
+                            if tk.TkVersion >= 9.0:
+                                page_view = app.api_canvas.yview()
+                                before_detail = detail_widget.yview()
+                                for _ in range(30):
+                                    detail_widget.event_generate("<TouchpadScroll>", delta=0xFFEC)
+                                assert detail_widget.yview()[0] > before_detail[0]
+                                assert detail_widget.yview()[1] == 1.0
+                                assert app.api_canvas.yview() == page_view
                             inspected.append(True)
                         finally:
                             next(w for w in descendants(window)
                                  if w.winfo_class() == "TButton" and str(w.cget("text")) == "取消").invoke()
+                    repeats = 20 if tk.TkVersion >= 9.0 else 1
                     with patch.object(gui_main.filedialog, "askdirectory", return_value=str(long_target)):
-                        root.after(20, inspect_confirmation)
-                        buttons["更改数据目录"].invoke()
-                    assert inspected == [True] and not errors, errors
+                        for _ in range(repeats):
+                            app.show_page_result()
+                            app.show_page_api()
+                            root.update_idletasks()
+                            root.after(20, inspect_confirmation)
+                            buttons["更改数据目录"].invoke()
+                    assert inspected == [True] * repeats and not errors, errors
                     assert "pending" not in paths._location_state()
                     print("PASS long directory paths shown in real scrollable confirmation")
+                    if tk.TkVersion >= 9.0:
+                        print("PASS 20 Tk9 nested modal cycles with touchpad scrolling and page switching; background remains fixed")
                     with patch.object(gui_main.filedialog, "askdirectory", return_value=str(target)), \
                             patch.object(gui_main.messagebox, "ask_confirmation", return_value=True), \
                             patch.object(gui_main.messagebox, "showinfo"):

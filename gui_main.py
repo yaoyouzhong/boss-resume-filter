@@ -833,12 +833,6 @@ def _show_main_window_centered(root, monitor_area=None):
     root.after(250, lambda: _place_main_window(root, monitor_area))
 
 
-# macOS Tk 9.0+ 触控板滚动修复标记：
-# Tk 9.0 的 Cocoa 后端不向 Canvas 派发触控板滚动事件（scrollWheel: 在 NSView 层被消费），
-# 需要通过 ObjC Runtime swizzle 拦截并转发。Windows (Tk 8.6) 不受影响。
-_NEED_COCOA_SCROLL_HOOK = sys.platform == 'darwin' and tk.TkVersion >= 9.0
-
-
 class BossFilterGUI:
     """BOSS 简历筛选器图形界面 - 优化版"""
 
@@ -1144,9 +1138,6 @@ class BossFilterGUI:
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
         self._setup_macos_reopen_handler()
 
-        # 标记鼠标是否在 Text 控件上（用于 Cocoa scroll hook 跳过页面滚动）
-        self._over_text_widget = False
-
         # 统一绑定滚轮事件 - 根据当前页面分发到对应的 Canvas
         self.root.bind_all("<MouseWheel>", self.scroll_support.on_mousewheel)
         # 普通 Frame/Label 不会主动获取焦点；全局点击用于收起结果页搜索框占位状态。
@@ -1156,9 +1147,8 @@ class BossFilterGUI:
             self.root.bind_all("<Button-4>", self.scroll_support.on_mousewheel)
             self.root.bind_all("<Button-5>", self.scroll_support.on_mousewheel)
 
-        # macOS Tk 9.0+: Cocoa 层拦截触控板滚动事件并转发给 Tk
-        if _NEED_COCOA_SCROLL_HOOK:
-            self.root.after(500, self.scroll_support.setup_cocoa_scroll_hook)
+        # Tk 9 支持触控板专用事件；通过 Tk 自己的事件循环处理。
+        self.scroll_support.bind_global_touchpad()
 
         # 全局快捷键（F5 / Ctrl+F / Delete / Ctrl+1~7）
         if not standalone_education:
