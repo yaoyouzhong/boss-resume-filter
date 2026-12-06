@@ -24,6 +24,8 @@ Gitee 使用有权管理目标仓库 Release、附件和 tag 的账号，在 [Gi
 
 Git 读取和推送都复用本进程内的 Gitee 身份，避免把匿名 Git 的拒绝误判为令牌不可用；授权头不写入磁盘或 argv。PR 查询兼容当前实测的 gh 2.46：只向 `gh pr view --json` 请求其支持字段，再从 REST 获取 base SHA；两次快照必须具有相同 PR/head/base 分支和状态，保留目标 master 变化门禁。Squash 通过临时 body 文件保留 PR 正文并显式带入所需 Codex 尾注，合并后仍复核实际提交 tree 和尾注。
 
+gh 2.46 的 Release JSON 会丢弃服务实际返回的附件 digest，Draft 的按 tag REST 查询也可能返回 404。工具从 `gh release view --json apiUrl` 取得实际 Release ID，再读取该 Release 的 REST 对象，核对仓库、ID、tag 和附件集合；SHA256 只采用真实服务 digest，不从本地文件或 latest.json 补造。暂存后中断沿用同一正式 run/Draft 续跑，不重新调度或上传。
+
 ## 无远端写入预检
 
 发布环境与产品构建的 `pack_venv` 分开。工具 checkout 中先创建不包含系统 site-packages 的环境并只安装发布依赖：

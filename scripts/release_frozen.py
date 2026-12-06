@@ -48,6 +48,13 @@ def _git(root, *args):
 
 
 def _api(root, path):
+    match = re.fullmatch(r"repos/yaoyouzhong/boss-resume-filter/releases/tags/(v[0-9.]+)", path)
+    if match:
+        import build
+        release = build._github_release_rest_json(match[1])
+        if release is None:
+            raise FrozenReleaseError("Actual GitHub Release is unavailable")
+        return release
     return json.loads(_run(root, "gh", "api", path))
 
 

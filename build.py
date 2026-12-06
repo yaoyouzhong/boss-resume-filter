@@ -2694,6 +2694,38 @@ def _get_github_release_info(tag: str) -> dict | None:
     )
 
 
+def _github_release_rest_json(tag: str) -> dict | None:
+    """Read complete REST metadata by ID, including unpublished Draft digests.
+
+    Older gh versions omit asset digest fields from release view JSON, and the
+    by-tag REST endpoint can return 404 for a Draft. The CLI's apiUrl identifies
+    the actual release without guessing an ID or changing publication state.
+    """
+    locator = _github_release_view_json(tag, "apiUrl")
+    if locator is None:
+        return None
+    api_url = locator.get("apiUrl")
+    match = re.fullmatch(
+        r"https://api\.github\.com/repos/yaoyouzhong/boss-resume-filter/releases/([1-9][0-9]*)",
+        str(api_url or ""),
+    )
+    if not match:
+        raise ValueError("GitHub Release API URL does not identify the approved repository")
+
+    def query(args, **kwargs):
+        return subprocess.run(args, cwd=BASE_DIR, text=True, encoding="utf-8",
+                              errors="replace", timeout=30, **kwargs)
+
+    data = release_retry.run_json_query_with_retries(
+        query, ["gh", "api", "--method", "GET", api_url], f"读取 {tag} Release REST 元数据",
+    )
+    if (not isinstance(data, dict) or type(data.get("id")) is not int
+            or data["id"] != int(match[1]) or data.get("tag_name") != tag
+            or not isinstance(data.get("assets"), list)):
+        raise ValueError("GitHub Release REST identity/assets differ from the observed release")
+    return data
+
+
 def _get_gitee_release_read_only(version: str) -> tuple[dict, dict] | None:
     """Read one Gitee Release and its assets without creating or editing it."""
     owner = "yaoyouzhong"
@@ -4207,11 +4239,16 @@ def _needs_local_rebuild(pyinstaller_cmd):
 
 def _get_github_release_assets(tag):
     """获取 GitHub Release 上的产物列表。返回按文件名索引的资产元数据。"""
-    data = _github_release_view_json(tag, "assets")
+    data = _github_release_rest_json(tag)
     if data is None:
         return {}
     assets = data.get("assets", [])
-    return {a["name"]: a for a in assets}
+    indexed = {}
+    for asset in assets:
+        if not isinstance(asset, dict) or not asset.get("name") or asset["name"] in indexed:
+            raise ValueError("GitHub Release contains invalid or duplicate asset names")
+        indexed[asset["name"]] = asset
+    return indexed
 
 
 def _delete_github_release_assets(tag, asset_names):
