@@ -304,12 +304,19 @@ def check_gitee_latest(
             result['has_update'] = True
             result['update_type'] = 'version'
         elif latest_tuple == current_tuple:
-            # 版本号相同，检查文件内容是否变化（重新打包场景）
+            # Windows downloads the executable itself, so its digest is comparable.
+            # macOS metadata describes the ZIP, not Contents/MacOS's executable;
+            # comparing those different artifacts always produces a false update.
             platform_key = 'windows' if sys.platform == 'win32' else 'macos'
             assets = data.get('assets', {})
-            remote_sha256 = assets.get(platform_key, {}).get('sha256')
+            # New manifests may explicitly identify the executable inside the
+            # macOS app. Legacy ZIP-only manifests cannot prove a content change.
+            digest_key = 'sha256' if sys.platform == 'win32' else 'executable_sha256'
+            remote_sha256 = assets.get(platform_key, {}).get(digest_key)
 
-            if remote_sha256:
+            if sys.platform in {'win32', 'darwin'} and re.fullmatch(
+                r'[0-9a-fA-F]{64}', str(remote_sha256 or '')
+            ):
                 local_sha256 = _get_current_exe_sha256()
                 if local_sha256 and local_sha256.lower() != str(remote_sha256).lower():
                     result['has_update'] = True

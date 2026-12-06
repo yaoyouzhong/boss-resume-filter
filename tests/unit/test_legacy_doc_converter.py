@@ -106,7 +106,7 @@ def test_missing_word_installation_is_classified_from_com_error():
             stderr="New-Object : 检索 COM 类工厂失败 0x80040154".encode("gbk"),
         )
 
-    with patch.object(legacy_doc_converter.subprocess, "run", fake_run):
+    with patch.object(sys, "platform", "win32"), patch.object(legacy_doc_converter.subprocess, "run", fake_run):
         exc = _capture(lambda: convert_legacy_doc("resume.doc"))
     assert exc.reason == "未检测到本机安装的 Microsoft Word"
 
@@ -118,7 +118,7 @@ def test_timeout_and_empty_output_are_classified_and_cleaned_up():
         captured["script"] = _decode_script(command)
         raise subprocess.TimeoutExpired(command, 60)
 
-    with patch.object(legacy_doc_converter.subprocess, "run", fake_timeout):
+    with patch.object(sys, "platform", "win32"), patch.object(legacy_doc_converter.subprocess, "run", fake_timeout):
         exc = _capture(lambda: convert_legacy_doc("张三 简历.doc"))
     assert "转换超时" in exc.reason
     # 失败路径必须回收临时目录（脚本里的中文与空格路径经字面量转义）
@@ -130,7 +130,7 @@ def test_timeout_and_empty_output_are_classified_and_cleaned_up():
         captured["script"] = _decode_script(command)
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-    with patch.object(legacy_doc_converter.subprocess, "run", fake_empty):
+    with patch.object(sys, "platform", "win32"), patch.object(legacy_doc_converter.subprocess, "run", fake_empty):
         exc = _capture(lambda: convert_legacy_doc("resume.doc"))
     assert "未生成有效的转换文件" in exc.reason
     assert not _extract_target(captured["script"]).parent.exists()
@@ -143,7 +143,7 @@ def test_success_returns_generated_text_inside_fresh_temp_dir():
         target.write_text("李四 简历全文", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-    with patch.object(legacy_doc_converter.subprocess, "run", fake_run):
+    with patch.object(sys, "platform", "win32"), patch.object(legacy_doc_converter.subprocess, "run", fake_run):
         converted = convert_legacy_doc("李四-简历.doc")
     try:
         assert converted.exists()

@@ -38,9 +38,7 @@ def test_frozen_config_uses_local_app_data():
         patch.dict("os.environ", {"LOCALAPPDATA": r"C:\Users\tester\AppData\Local"}),
     ):
         path = get_education_tool_config_path()
-    assert path == Path(
-        r"C:\Users\tester\AppData\Local\EducationCertificateTool\config.json"
-    )
+    assert path == Path(r"C:\Users\tester\AppData\Local") / "EducationCertificateTool" / "config.json"
 
 
 def test_standalone_credential_uses_separate_service_and_endpoint_identity():

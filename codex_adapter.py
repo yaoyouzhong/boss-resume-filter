@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -304,7 +305,8 @@ class CodexAdapter:
 
     @staticmethod
     @functools.lru_cache(maxsize=1)
-    def executable():
+    def _windows_executable():
+        """Retain cached Store/PATH discovery for Windows evaluation batches."""
         if os.name == "nt":
             # Store execution alias may point to an older CLI than the installed
             # desktop runtime. Prefer the existing official app's bundled binary.
@@ -335,7 +337,36 @@ class CodexAdapter:
                         return str(candidate)
             except (OSError, subprocess.TimeoutExpired):
                 pass
-        command = shutil.which("codex.exe" if os.name == "nt" else "codex")
+        command = shutil.which("codex.exe")
+        if not command or Path(command).suffix.lower() in {".cmd", ".bat", ".ps1"}:
+            raise CodexError(
+                "CODEX_NOT_INSTALLED", "未找到可直接运行的 Codex CLI，请先安装官方 CLI"
+            )
+        return command
+
+    @staticmethod
+    def executable():
+        """Find a directly executable official CLI, including macOS app bundles."""
+        if os.name == "nt":
+            return CodexAdapter._windows_executable()
+        if sys.platform == "darwin":
+            command = shutil.which("codex")
+            if command and Path(command).suffix.lower() not in {".cmd", ".bat", ".ps1"}:
+                return command
+            # Finder launches do not inherit shell PATH. Probe only the known
+            # official bundle locations; never scan credentials or run a shell.
+            for root in (Path("/Applications"), Path.home() / "Applications"):
+                for app_name in ("Codex.app", "ChatGPT.app"):
+                    for relative in (
+                        "Contents/Resources/codex-cli/bin/codex",
+                        "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                        "Contents/Resources/CodexCLI.app/Contents/MacOS/codex",
+                        "Contents/Resources/codex",
+                    ):
+                        candidate = root / app_name / relative
+                        if candidate.is_file() and os.access(candidate, os.X_OK):
+                            return str(candidate)
+        command = shutil.which("codex")
         if not command or Path(command).suffix.lower() in {".cmd", ".bat", ".ps1"}:
             raise CodexError(
                 "CODEX_NOT_INSTALLED", "未找到可直接运行的 Codex CLI，请先安装官方 CLI"
