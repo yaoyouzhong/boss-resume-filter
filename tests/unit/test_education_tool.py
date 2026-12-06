@@ -239,6 +239,7 @@ def test_standalone_ci_build_mode_is_limited_to_matching_github_actions_platform
             clear=True,
         ),
         patch.object(build_education_tool.os, "name", "nt"),
+        patch.object(build_education_tool.sys, "platform", "win32"),
         patch.object(build_education_tool.sys, "executable", r"C:\hosted\python.exe"),
     ):
         assert build_education_tool._resolve_build_python(True) == Path(

@@ -72,7 +72,7 @@ def _check_pack_environment() -> None:
 def _resolve_build_python(ci: bool) -> Path:
     """Use hosted Python only in the guarded Windows release workflow."""
     if ci:
-        windows = os.name == "nt" and os.environ.get("RUNNER_OS") == "Windows"
+        windows = sys.platform == "win32" and os.name == "nt" and os.environ.get("RUNNER_OS") == "Windows"
         macos = sys.platform == "darwin" and os.environ.get("RUNNER_OS") == "macOS"
         if os.environ.get("GITHUB_ACTIONS") != "true" or not (windows or macos):
             raise RuntimeError("--ci 只能用于 GitHub Actions 的 Windows/macOS 发布任务")
