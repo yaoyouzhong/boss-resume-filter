@@ -77,6 +77,7 @@ from candidate_scan_policy import (
     normalize_rejection_reason,
 )
 from candidate_workflow import candidate_greet_skip_reason
+from candidate_presenter import format_score_explanation_lines
 from job_config_store import load_job_config_snapshot
 from job_identity import normalize_job_name
 from paths import BASE_DIR, SELECTORS_PATH, CONFIG_PATH, CANDIDATES_PATH, CANDIDATES_XLSX_PATH
@@ -1277,10 +1278,7 @@ def export_to_excel(
         return " / ".join(parts)
 
     def _format_score_explanation(c: dict[str, Any]) -> str:
-        explanation = c.get('score_explanation') or []
-        if isinstance(explanation, list):
-            return "\n".join(str(item) for item in explanation if item)
-        return str(explanation)
+        return "\n".join(item for item in format_score_explanation_lines(c) if item)
 
     def _format_keyword_evidence(c: dict[str, Any]) -> str:
         evidence_items = c.get('keyword_evidence') or []

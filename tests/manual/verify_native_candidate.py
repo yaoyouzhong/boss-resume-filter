@@ -116,6 +116,15 @@ def main():
             assert "入库 3 人" in widget.summary_var.get(), widget.summary_var.get()
             widget.close_dialog()
             print("PASS GUI batch import: 81/75/75")
+            rejected_candidate = next(c for c in records if c["name"] == "周样例")
+            app._open_candidate_review_workbench(rejected_candidate, candidates=records)
+            app._show_candidate_review_view("detail")
+            detail = app.candidate_review_detail_text.get("1.0", "end")
+            assert "经验不足：要求3年，实际1年" in detail, detail
+            assert "参考分构成" in detail and "经验：未设置硬性要求" not in detail
+            app.candidate_review_window.destroy()
+            app.candidate_review_window = None
+            print("PASS rejected review explains actual experience requirement separately")
             widget = batch()
             assert "重复跳过 3 人" in widget.summary_var.get() + widget.summary_detail_var.get()
             widget.close_dialog()
@@ -168,6 +177,8 @@ def main():
             rejected = next(row for row in exported if row["姓名"] == "周样例")
             assert rejected["匹配分"] == 0 and rejected["参考匹配分"] == 75
             assert "不含 AI" in rejected["参考分说明"]
+            assert "经验不足：要求3年，实际1年" in rejected["评分解释"]
+            assert "经验：未设置硬性要求" not in rejected["评分解释"]
             assert next(row for row in exported if row["姓名"] == "林样例")["匹配分"] == 86
             workbook.close()
             print("PASS GUI Excel export reopened with all 3 samples")

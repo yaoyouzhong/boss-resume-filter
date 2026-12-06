@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from openpyxl import load_workbook
 
 import bossmaster
+import candidate_presenter
 import gui_main
 
 
@@ -14,7 +15,8 @@ def test_rejected_excel_keeps_actual_score_and_separate_rule_reference():
     candidate = {
         "geek_id": "ext-synthetic", "name": "周样例", "source": "external",
         "job_name": "合成岗位", "match_score": 0, "rule_score": 75,
-        "qualification_status": "rejected", "qualification_reasons": ["经验不足"],
+        "qualification_status": "rejected", "qualification_reasons": ["经验不足：要求3年，实际1年"],
+        "score_explanation": ["【评分构成】", "基础分：25", "【硬条件检查】", "经验：未设置硬性要求"],
         "resume_eval_adjustment": 5, "resume_eval_reason": "仅供参考的合成意见",
     }
     with TemporaryDirectory() as directory:
@@ -30,11 +32,22 @@ def test_rejected_excel_keeps_actual_score_and_separate_rule_reference():
                 assert "规则" in row["参考分说明"] and "不含 AI" in row["参考分说明"]
                 assert "不改变淘汰结论" in row["参考分说明"]
                 assert row["简历评估"] == "+5"
+                assert "经验不足：要求3年，实际1年" in row["评分解释"]
+                assert "参考分构成" in row["评分解释"]
+                assert "未设置硬性要求" not in row["评分解释"]
             summary = list(workbook["统计摘要"].values)
             assert dict(zip(summary[0], summary[1]))["平均分"] == "0.0"
         finally:
             workbook.close()
     assert candidate["match_score"] == 0 and candidate["rule_score"] == 75
+    assert candidate["score_explanation"][-1] == "经验：未设置硬性要求"
+
+
+def test_ordinary_score_explanation_preserves_actual_hard_condition_checks():
+    lines = ["【评分构成】", "基础分：25", "【硬条件检查】", "经验：未设置硬性要求"]
+    candidate = {"source": "external", "qualification_status": "qualified", "match_score": 75,
+                 "rule_score": 75, "score_explanation": lines}
+    assert candidate_presenter.format_score_explanation_lines(candidate) == lines
 
 
 def test_result_refresh_updates_open_review_from_full_persisted_snapshot():
