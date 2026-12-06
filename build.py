@@ -37,6 +37,7 @@ _BUILD_SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 if str(_BUILD_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_BUILD_SCRIPTS_DIR))
 import release_retry  # noqa: E402
+from release_workspace import product_root  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
@@ -330,7 +331,7 @@ class ReleaseProgress:
         except Exception:
             pass
 
-BASE_DIR = Path(__file__).parent.resolve()
+BASE_DIR = product_root(Path(__file__).parent.resolve())
 DIST_DIR = BASE_DIR / "dist"
 BUILD_DIR = BASE_DIR / "build"
 VENV_DIR = BASE_DIR / "pack_venv"
@@ -343,13 +344,13 @@ TRANSFER_TIMEOUT_SECONDS = 600
 # 平台检测
 IS_MAC = sys.platform == 'darwin'
 IS_WIN = sys.platform == 'win32'
-SEP = ':' if IS_MAC else ';'  # PyInstaller --add-data 分隔符
+SEP = ';' if IS_WIN else ':'  # PyInstaller --add-data 分隔符
 
 # 虚拟环境 Python 路径（按平台）
-if IS_MAC:
-    VENV_PYTHON = VENV_DIR / "bin" / "python"
-else:
+if IS_WIN:
     VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
+else:
+    VENV_PYTHON = VENV_DIR / "bin" / "python"
 SENSITIVE_TRACKED_PATHS = [
     ".env",
     "candidates_all.json",
@@ -456,10 +457,10 @@ def _pyinstaller_tk_args():
 
 def run_in_venv(entrypoint: str | Path | None = None) -> None:
     """如果在系统 Python 中运行，使用 pack_venv 重新启动指定入口。"""
-    if Path(sys.executable).resolve() != VENV_PYTHON.resolve():
+    if Path(sys.prefix).resolve() != VENV_DIR.resolve():
         if not VENV_PYTHON.exists():
             print(f"[错误] 虚拟环境不存在：{VENV_DIR}")
-            if IS_MAC:
+            if not IS_WIN:
                 print("请先创建：python3 -m venv pack_venv && source pack_venv/bin/activate && pip install -r requirements.txt pyinstaller")
             else:
                 print("请先创建：python -m venv pack_venv && pack_venv\\Scripts\\activate && pip install -r requirements.txt pyinstaller")

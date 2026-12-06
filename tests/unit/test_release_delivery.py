@@ -53,7 +53,7 @@ def test_combined_authorization_must_match_before_repository_inspection():
     inspect.assert_not_called()
 
 
-def test_main_switches_to_pack_venv_before_combined_delivery():
+def test_main_switches_to_release_venv_before_combined_delivery():
     events = []
     args = Namespace(
         version="2.22",
@@ -65,8 +65,8 @@ def test_main_switches_to_pack_venv_before_combined_delivery():
     )
     with (
         patch.object(
-            release_delivery.release_prepare.build,
-            "run_in_venv",
+            release_delivery.release_runtime,
+            "run_in_release_venv",
             side_effect=lambda *_: events.append("venv"),
         ) as run_in_venv,
         patch.object(release_delivery, "_build_parser") as build_parser,

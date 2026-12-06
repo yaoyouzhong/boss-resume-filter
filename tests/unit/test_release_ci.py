@@ -736,12 +736,121 @@ def test_gitee_same_value_push_race_is_treated_as_idempotent_success():
         ),
     ):
         release_ci._sanitized_git_push(
-            "https://token.invalid/repo.git",
+            "https://gitee.com/yaoyouzhong/boss-resume-filter.git",
             "HEAD:refs/heads/master",
             "token",
             remote_ref="refs/heads/master",
             expected_commit="b" * 40,
         )
+
+
+def test_gitee_push_uses_one_process_header_and_preserves_parent_configuration():
+    token = "synthetic-only/secret?"
+    expected_url = "https://gitee.com/yaoyouzhong/boss-resume-filter.git"
+    inherited = {
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.sslCAInfo",
+        "GIT_CONFIG_VALUE_0": "/synthetic/ca.pem", "HTTPS_PROXY": "https://proxy.invalid",
+        "GIT_TRACE": "/synthetic/trace.log", "GIT_CURL_VERBOSE": "1",
+        "GIT_TRACE2_ENV_VARS": "GITEE_TOKEN", "GIT_TRANSPORT_HELPER_DEBUG": "1",
+        "GIT_ASKPASS": "/synthetic/personal-askpass",
+    }
+    with (
+        patch.dict(release_ci.os.environ, inherited, clear=True),
+        patch.object(release_ci, "_run", return_value=release_ci.subprocess.CompletedProcess([], 0, "", "")) as run,
+    ):
+        assert release_ci._gitee_authenticated_url(token) == expected_url
+        release_ci._sanitized_git_push(expected_url, "HEAD:refs/heads/master", token)
+        assert dict(release_ci.os.environ) == inherited
+    run.assert_called_once()
+    args = run.call_args.args[0]
+    assert args == ["git", "push", expected_url, "HEAD:refs/heads/master"]
+    assert token not in repr(args) and "@" not in expected_url
+    env = run.call_args.kwargs["env"]
+    assert env["GIT_CONFIG_KEY_0"] == inherited["GIT_CONFIG_KEY_0"]
+    assert env["GIT_CONFIG_VALUE_0"] == inherited["GIT_CONFIG_VALUE_0"]
+    assert env["HTTPS_PROXY"] == inherited["HTTPS_PROXY"]
+    settings = [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(1, int(env["GIT_CONFIG_COUNT"]))]
+    assert ("credential.helper", "") in settings
+    assert ("credential.interactive", "false") in settings
+    assert ("http.https://gitee.com/.followRedirects", "false") in settings
+    assert settings[-2] == ("http.https://gitee.com/.extraHeader", "")
+    basic = release_ci.base64.b64encode(f"yaoyouzhong:{token}".encode()).decode()
+    assert settings[-1] == ("http.https://gitee.com/.extraHeader", f"Authorization: Basic {basic}")
+    assert env["GIT_TRACE"] == "0" and env["GIT_TRACE2"] == "0"
+    assert "GIT_CURL_VERBOSE" not in env and "GIT_TRANSPORT_HELPER_DEBUG" not in env
+    assert "GIT_TRACE2_ENV_VARS" not in env
+    assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_ASKPASS"] == ""
+
+
+def test_gitee_push_rejects_unexpected_urls_before_postcondition_or_subprocess():
+    urls = (
+        "https://example.invalid/yaoyouzhong/boss-resume-filter.git",
+        "https://gitee.com/other/repository.git",
+        "https://username:synthetic-secret@gitee.com/yaoyouzhong/boss-resume-filter.git",
+        "http://gitee.com/yaoyouzhong/boss-resume-filter.git",
+        "https://gitee.com/yaoyouzhong/boss-resume-filter.git?token=synthetic-secret",
+    )
+    with patch.object(release_ci, "_run") as run, patch.object(release_ci.build, "_remote_ref_commit") as remote:
+        for url in urls:
+            with _raises(release_ci.ReleaseAutomationError, "官方 HTTPS 地址"):
+                release_ci._sanitized_git_push(url, "HEAD:master", "synthetic-secret", remote_ref="refs/heads/master", expected_commit="a" * 40)
+    run.assert_not_called()
+    remote.assert_not_called()
+
+
+def test_gitee_push_redacts_both_streams_before_retry_and_final_error():
+    token = "synthetic/a?b=secret"
+    encoded = release_ci.quote(token, safe="")
+    basic = release_ci.base64.b64encode(f"yaoyouzhong:{token}".encode()).decode()
+    leak = f"HTTP 403 raw={token} encoded={encoded} lower={encoded.replace('%2F', '%2f')} Authorization: Basic {basic}"
+    inspected = []
+
+    def classify(result):
+        inspected.append(result)
+        return False
+
+    with (
+        patch.dict(release_ci.os.environ, {}, clear=True),
+        patch.object(release_ci, "_run", return_value=release_ci.subprocess.CompletedProcess([], 1, leak, leak)),
+        patch.object(release_ci.release_retry, "is_retryable_cli_failure", side_effect=classify),
+    ):
+        try:
+            release_ci._sanitized_git_push("https://gitee.com/yaoyouzhong/boss-resume-filter.git", "HEAD:master", token)
+        except release_ci.ReleaseAutomationError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("failed push must not pass")
+    assert inspected
+    for text in (message, inspected[0].stdout, inspected[0].stderr):
+        assert token not in text and encoded not in text and basic not in text
+        assert encoded.replace("%2F", "%2f") not in text
+        assert "HTTP 403" in text
+
+
+def test_gitee_push_subprocess_exception_is_redacted_before_retry_classification():
+    token = "synthetic-only-secret"
+    with (
+        patch.dict(release_ci.os.environ, {}, clear=True),
+        patch.object(release_ci, "_run", side_effect=OSError(f"permission denied: {token}")),
+    ):
+        try:
+            release_ci._sanitized_git_push("https://gitee.com/yaoyouzhong/boss-resume-filter.git", "HEAD:master", token)
+        except release_ci.ReleaseAutomationError as exc:
+            assert token not in str(exc)
+            assert "permission denied" in str(exc)
+        else:
+            raise AssertionError("failed push must not pass")
+
+
+def test_gitee_push_invalid_inherited_process_config_is_not_overwritten():
+    with (
+        patch.dict(release_ci.os.environ, {"GIT_CONFIG_COUNT": "invalid"}, clear=True),
+        patch.object(release_ci, "_run") as run,
+    ):
+        with _raises(release_ci.ReleaseAutomationError, "配置计数无效"):
+            release_ci._sanitized_git_push("https://gitee.com/yaoyouzhong/boss-resume-filter.git", "HEAD:master", "synthetic-only-secret")
+        assert release_ci.os.environ["GIT_CONFIG_COUNT"] == "invalid"
+    run.assert_not_called()
 
 
 def test_local_gitee_resume_reuses_existing_same_size_staged_assets():

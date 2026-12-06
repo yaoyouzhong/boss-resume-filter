@@ -28,8 +28,10 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
         sys.path.insert(0, str(import_path))
 
 import release_retry  # noqa: E402
+from release_workspace import product_root  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
+BASE_DIR = product_root(BASE_DIR)
 subprocess = hidden_subprocess(subprocess)
 
 

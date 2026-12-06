@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -30,12 +33,17 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
     if str(import_path) not in sys.path:
         sys.path.insert(0, str(import_path))
 
+from release_workspace import product_root  # noqa: E402
+
+BASE_DIR = product_root(BASE_DIR)
+
 import build  # noqa: E402
 import release_ci  # noqa: E402
 import release_native_acceptance  # noqa: E402
 import release_content_review  # noqa: E402
 import release_prepare  # noqa: E402
 import release_retry  # noqa: E402
+import release_runtime  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
@@ -298,12 +306,91 @@ def _dispatch_workflow(
     authorization: str,
     approved_content_sha: str,
     candidate_run_id: int | None = None,
-) -> None:
+) -> dict[str, Any]:
+    """Persist one dispatch intent and observe uncertain requests without repeats."""
     release_sha = _git_text("rev-parse", "origin/master")
+    identity = {
+        "version": version, "release_sha": release_sha,
+        "approved_content_sha": approved_content_sha,
+        "candidate_run_id": candidate_run_id,
+        "workflow": "release.yml", "ref": "master",
+    }
+    directory = BASE_DIR / "dist" / "release-recovery"
+    path = directory / f"dispatch-v{release_prepare.normalize_version(version)}.json"
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def save(intent):
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".dispatch-", suffix=".tmp", dir=directory)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(intent, stream, ensure_ascii=False, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            if os.name != "nt":
+                directory_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def bind(intent, run):
+        run_id = run.get("databaseId")
+        if (type(run_id) is not int or run_id <= 0
+                or not _matching_runs([run], version, release_sha)
+                or run_id in intent["previous_run_ids"]):
+            _fail("观察到的工作流不匹配持久化触发请求，禁止重新触发")
+        intent.update(state="bound", run_id=run_id)
+        save(intent)
+        return run
+
+    def observe(intent):
+        try:
+            run = _discover_new_run(version, release_sha, set(intent["previous_run_ids"]))
+        except Exception:
+            intent["state"] = "unknown"
+            save(intent)
+            _fail("工作流触发结果尚未确定；请求凭证已保留，续跑仅观察，禁止重复触发")
+        return bind(intent, run)
+
+    intent = None
+    if path.exists() or path.is_symlink():
+        if path.is_symlink() or not path.is_file():
+            _fail("工作流触发请求凭证不是常规文件")
+        try:
+            intent = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _fail("无法验证工作流触发请求凭证，禁止重新触发")
+        if (not isinstance(intent, dict) or intent.get("schema") != 1
+                or intent.get("identity") != identity
+                or not isinstance(intent.get("previous_run_ids"), list)
+                or any(type(value) is not int or value <= 0 for value in intent["previous_run_ids"])
+                or intent.get("state") not in {"in_flight", "accepted", "unknown", "bound", "rejected"}):
+            _fail("已有工作流触发请求凭证与本次发布不一致，禁止覆盖或重新触发")
+        if intent["state"] == "bound":
+            run_id = intent.get("run_id")
+            if type(run_id) is not int or run_id <= 0:
+                _fail("已绑定触发请求缺少有效 run ID")
+            run = _run_view(run_id)
+            if run.get("databaseId") != run_id:
+                _fail("实际工作流 run ID 与触发请求不一致")
+            return bind(intent, run)
+        if intent["state"] != "rejected":
+            return observe(intent)
+
+    # Only an absent intent or an explicitly rejected request permits a POST.
     previous_ids = {
         int(run.get("databaseId") or 0)
         for run in _matching_runs(_list_release_runs(), version, release_sha)
+        if int(run.get("databaseId") or 0) > 0
     }
+    intent = {"schema": 1, "identity": identity,
+              "previous_run_ids": sorted(previous_ids), "state": "in_flight"}
+    save(intent)
     args = [
         "gh", "workflow", "run", "release.yml",
         "--ref", "master",
@@ -314,36 +401,31 @@ def _dispatch_workflow(
     ]
     if candidate_run_id is not None:
         args.extend(["-f", f"candidate_run_id={candidate_run_id}"])
-    last_result: subprocess.CompletedProcess[str] | None = None
-    for attempt in range(len(release_retry.RETRY_DELAYS) + 1):
-        last_result = _run(args, check=False, capture_output=True)
-        if last_result.returncode == 0:
-            return
-        new_runs = [
-            run
-            for run in _matching_runs(_list_release_runs(), version, release_sha)
-            if int(run.get("databaseId") or 0) not in previous_ids
-        ]
-        if new_runs:
-            print("  [OK] GitHub 已接受工作流触发请求，忽略丢失的 CLI 响应")
-            return
-        if (
-            attempt >= len(release_retry.RETRY_DELAYS)
-            or not release_retry.is_retryable_cli_failure(last_result)
-        ):
-            break
-        delay = release_retry.RETRY_DELAYS[attempt]
-        print(
-            "  [重试] 触发 GitHub 暂存工作流瞬时失败，准备第 "
-            f"{attempt + 1}/{len(release_retry.RETRY_DELAYS)} 次重试"
-            f"（{delay}s 后）"
-        )
-        time.sleep(delay)
-    assert last_result is not None
-    _fail(
-        "触发 GitHub 暂存工作流失败："
-        + release_retry.command_detail(last_result)
-    )
+    try:
+        result = _run(args, check=False, capture_output=True)
+    except FileNotFoundError:
+        intent.update(state="rejected", rejection="local_client_missing")
+        save(intent)
+        _fail("本机触发客户端不存在；请求未发送，修复后可安全续跑")
+    except (OSError, subprocess.SubprocessError):
+        intent["state"] = "unknown"
+        save(intent)
+        return observe(intent)
+    if result.returncode == 0:
+        intent["state"] = "accepted"
+        save(intent)
+        return observe(intent)
+    # Only explicit service rejection or local argument rejection proves that
+    # no dispatch occurred. Do not classify timeouts/5xx using retry heuristics.
+    detail = (result.stderr or result.stdout or "").lower()
+    rejected = re.search(r"\bhttp\s+(?:400|401|403|404|405|409|410|422|429)\b", detail)
+    if rejected or any(marker in detail for marker in ("unknown flag", "unknown option", "invalid argument")):
+        intent.update(state="rejected", rejection="explicit_request_rejection")
+        save(intent)
+        _fail("GitHub 明确拒绝工作流触发请求；未自动重试，修复后可安全续跑")
+    intent["state"] = "unknown"
+    save(intent)
+    return observe(intent)
 
 
 def _discover_new_run(
@@ -472,12 +554,15 @@ def _synchronize_local_master() -> str:
 
 
 def _project_python() -> str:
-    bundled = BASE_DIR / "pack_venv" / "Scripts" / "python.exe"
-    return str(bundled) if bundled.is_file() else sys.executable
+    """Keep release verification in the already selected release interpreter."""
+    return sys.executable
 
 
 def _verify_public_release(version: str) -> None:
-    _run([_project_python(), "build.py", "--verify-release", version])
+    """Verify the product through tool APIs without executing its build CLI."""
+    if not build._verify_release_remote_state(version):
+        _fail("公开发布远端状态核验失败")
+    release_ci.verify_public_endpoints(version)
 
 
 def _finish_success(
@@ -573,8 +658,8 @@ def dispatch_release(
             }
             print("\n>>> 触发 Build & Stage GitHub Release")
             candidate_kwargs = {"candidate_run_id": candidate_run_id} if candidate_run_id else {}
-            _dispatch_workflow(version, authorization, approved_content_sha, **candidate_kwargs)
-            run = _discover_new_run(version, plan["release_sha"], previous_ids)
+            dispatched = _dispatch_workflow(version, authorization, approved_content_sha, **candidate_kwargs)
+            run = dispatched if isinstance(dispatched, dict) else _discover_new_run(version, plan["release_sha"], previous_ids)
             print(f"  [OK] 已定位 Actions run：{run.get('url', '')}")
     else:
         print("\n[续跑] GitHub Draft 与全部发布附件已完整，跳过 Actions")
@@ -668,7 +753,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    release_prepare.build.run_in_venv(__file__)
+    release_runtime.run_in_release_venv(__file__)
     args = _build_parser().parse_args()
     try:
         dispatch_release(
@@ -679,6 +764,8 @@ def main() -> int:
             timeout=args.timeout,
             poll_interval=args.poll_interval,
             stall_timeout=args.stall_timeout,
+            acceptance_file=args.native_acceptance,
+            candidate_run_id=args.candidate_run_id,
         )
     except (
         ReleaseDispatchError,

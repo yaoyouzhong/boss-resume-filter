@@ -16,6 +16,7 @@ venv/
 env/
 ENV/
 pack_venv/
+.release_venv/
 
 # 简历数据（敏感）
 resumes/

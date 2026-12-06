@@ -22,6 +22,7 @@ artifact, upload, and integrity contracts.  YAML remains orchestration only.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -43,6 +44,10 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 for import_path in (BASE_DIR, SCRIPTS_DIR):
     if str(import_path) not in sys.path:
         sys.path.insert(0, str(import_path))
+
+from release_workspace import product_root  # noqa: E402
+
+BASE_DIR = product_root(BASE_DIR)
 
 import build  # noqa: E402
 import release_native_acceptance  # noqa: E402
@@ -730,12 +735,74 @@ def _sanitized_git_push(
     remote_ref: str = "",
     expected_commit: str = "",
 ) -> None:
+    expected_url = f"https://gitee.com/{GITEE_OWNER}/{GITEE_REPO}.git"
+    if url != expected_url:
+        _fail("Gitee 推送地址不是预期仓库的官方 HTTPS 地址")
+    if not token:
+        _fail("Gitee 推送缺少已配置授权")
+    # Auth belongs to this process only, never an argv, remote URL or git file.
+    git_env = dict(os.environ)
+    count_value = git_env.get("GIT_CONFIG_COUNT", "0")
+    if not count_value.isdecimal():
+        _fail("继承的 Git 进程配置计数无效")
+    count = int(count_value)
+    basic = base64.b64encode(f"{GITEE_OWNER}:{token}".encode("utf-8")).decode("ascii")
+    auth_header = f"Authorization: Basic {basic}"
+    process_config = (
+        ("credential.helper", ""),
+        ("credential.interactive", "false"),
+        ("http.https://gitee.com/.followRedirects", "false"),
+        ("http.https://gitee.com/.extraHeader", ""),
+        ("http.https://gitee.com/.extraHeader", auth_header),
+    )
+    for key, value in process_config:
+        git_env[f"GIT_CONFIG_KEY_{count}"] = key
+        git_env[f"GIT_CONFIG_VALUE_{count}"] = value
+        count += 1
+    git_env["GIT_CONFIG_COUNT"] = str(count)
+    for name in tuple(git_env):
+        if name.startswith("GIT_TRACE") or name in {"GIT_CURL_VERBOSE", "GIT_TRANSPORT_HELPER_DEBUG"}:
+            git_env.pop(name)
+    git_env.update({
+        "GIT_TRACE": "0", "GIT_TRACE2": "0", "GIT_TRACE2_EVENT": "0",
+        "GIT_TRACE2_PERF": "0", "GIT_TRACE_CURL": "0",
+        "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never",
+        "GIT_ASKPASS": "", "SSH_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never",
+    })
+    encoded = quote(token, safe="")
+    encoded_patterns = [
+        re.compile(re.sub(r"%[0-9A-F]{2}", lambda match: f"(?i:{match[0]})", re.escape(value)))
+        for value in (encoded, quote(basic, safe=""), quote(auth_header, safe=""))
+    ]
+    secrets = sorted({token, encoded, basic, auth_header}, key=len, reverse=True)
+
+    def sanitize(value: object) -> str:
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", errors="replace")
+        value = str(value or "")
+        for pattern in encoded_patterns:
+            value = pattern.sub("[REDACTED]", value)
+        return release_retry.redact_sensitive_text(value, secrets=secrets)
+
+    def authenticated_run(args: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        """Redact both streams before retry classification or diagnostics."""
+        try:
+            result = _run(args, env=git_env, **kwargs)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return subprocess.CompletedProcess(
+                args, 1, sanitize(getattr(exc, "stdout", "")),
+                sanitize(getattr(exc, "stderr", "") or str(exc)),
+            )
+        return subprocess.CompletedProcess(
+            args, result.returncode, sanitize(result.stdout), sanitize(result.stderr),
+        )
+
     if remote_ref and expected_commit:
         if build._remote_ref_commit("gitee", remote_ref) == expected_commit:
             print(f"  [跳过] Gitee {remote_ref} 已是目标提交")
             return
     result = release_retry.run_cli_with_retries(
-        _run,
+        authenticated_run,
         ["git", "push", url, refspec],
         "同步 Gitee 引用",
         postcondition=(
@@ -751,15 +818,13 @@ def _sanitized_git_push(
         if build._remote_ref_commit("gitee", remote_ref) == expected_commit:
             print(f"  [OK] Gitee {remote_ref} 同值竞态已自动收敛")
             return
-    encoded = quote(token, safe="")
     detail = (result.stderr or result.stdout or "git push failed")
-    detail = detail.replace(token, "***").replace(encoded, "***")
     _fail(f"Gitee 推送失败：{detail.strip()}")
 
 
 def _gitee_authenticated_url(token: str) -> str:
-    encoded = quote(token, safe="")
-    return f"https://{GITEE_OWNER}:{encoded}@gitee.com/{GITEE_OWNER}/{GITEE_REPO}.git"
+    """Retain the legacy helper signature without putting auth in a URL."""
+    return f"https://gitee.com/{GITEE_OWNER}/{GITEE_REPO}.git"
 
 
 def _ensure_gitee_remote() -> None:
