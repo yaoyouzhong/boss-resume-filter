@@ -546,7 +546,7 @@ _UPDATE_VERSION_RE = re.compile(r"\d+\.\d+(?:\.\d+)?")
 
 
 def _windows_update_cache_root(base_dir=None):
-    """返回主程序目录下的 Windows 更新缓存根目录。"""
+    """返回用户数据目录下的更新缓存根目录。"""
     return Path(base_dir or get_base_dir()).resolve() / "updates"
 
 
@@ -905,7 +905,7 @@ def run_windows_update_helper(payload_path):
     payload["marker_path"] = str(marker_path)
     if (
         payload_path.parent != temp_dir
-        or not _is_managed_windows_update_dir(temp_dir, old_exe.parent)
+        or not _is_managed_windows_update_dir(temp_dir)
         or old_exe.suffix.lower() != ".exe"
         or new_exe.suffix.lower() != ".exe"
     ):
@@ -1009,7 +1009,7 @@ def run_windows_update_helper(payload_path):
     root.after(80, poll_events)
     root.mainloop()
     if update_result["success"]:
-        _schedule_update_temp_cleanup(temp_dir, old_exe.parent)
+        _schedule_update_temp_cleanup(temp_dir)
 
 
 def update_windows(

@@ -310,7 +310,7 @@ pyinstaller --onefile --noconsole \
 
 #### Q3: 配置文件路径问题？
 
-确保 `job_config.json` 与 EXE 在同一目录：
+安装版首次运行后，检查用户数据目录（默认 `%LOCALAPPDATA%\BOSS_ResumeFilter`）中的 `job_config.json`：
 
 ```
 BOSS_ResumeFilter.exe
