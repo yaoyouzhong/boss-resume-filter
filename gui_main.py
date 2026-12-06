@@ -228,9 +228,12 @@ from ui_messagebox import messagebox
 # PyInstaller --onefile 模式下 __file__ 指向临时解压目录，需特殊处理
 from paths import (
     BASE_DIR,
+    DATA_DIRECTORY_WARNING,
     CONTACT_QUEUE_PATH,
     ensure_config_files,
     get_api_config_path,
+    data_directory_can_change,
+    schedule_data_directory_change,
 )
 
 subprocess = hidden_subprocess(subprocess)
@@ -1962,6 +1965,47 @@ class BossFilterGUI:
                 detail=str(exc),
                 parent=getattr(self, "root", None),
             )
+
+    def _runtime_data_directory(self) -> str:
+        return str(BASE_DIR)
+
+    def _can_change_data_directory(self) -> bool:
+        return data_directory_can_change()
+
+    def _open_runtime_data_directory(self) -> None:
+        self._open_export_location(str(BASE_DIR / "job_config.json"))
+
+    def _choose_runtime_data_directory(self) -> None:
+        if not data_directory_can_change():
+            return
+        if self._update_business_busy():
+            messagebox.showwarning("数据目录", "请先结束当前业务任务，再更改数据目录。", parent=self.root)
+            return
+        selected = filedialog.askdirectory(
+            title="选择新的空数据文件夹", initialdir=str(BASE_DIR.parent),
+            mustexist=True, parent=self.root,
+        )
+        if not selected:
+            return
+        if not messagebox.ask_confirmation(
+            "更改数据目录",
+            headline="下次启动时迁移数据",
+            message="新目录必须为空。配置、候选人、受管简历和备份将复制并校验，旧数据原样保留。",
+            metrics=(("当前目录", str(BASE_DIR)), ("新目录", selected)),
+            notice="请选择本人专用的本地文件夹。请先退出应用和应用启动的 Chrome，再重新打开应用。浏览器登录状态不会复制，需要时重新登录。",
+            yes_label="保存并在重启时迁移",
+            parent=self.root,
+        ):
+            return
+        try:
+            schedule_data_directory_change(BASE_DIR, Path(selected))
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror("数据目录", f"无法设置新目录：{exc}", parent=self.root)
+            return
+        messagebox.showinfo(
+            "数据目录", "已保存设置。当前会话仍使用原目录，重新启动后才会迁移数据。",
+            parent=self.root,
+        )
 
     def _data_operation_busy(self) -> bool:
         """Prevent backup/restore from racing with active candidate writes."""
@@ -17754,6 +17798,8 @@ def main():
 
     # 显示窗口前后复位，避免启动首帧偏移闪烁。
     _show_main_window_centered(root, startup_monitor_area)
+    if DATA_DIRECTORY_WARNING:
+        root.after_idle(lambda: messagebox.showwarning("数据目录", DATA_DIRECTORY_WARNING, parent=root))
 
     root.mainloop()
 

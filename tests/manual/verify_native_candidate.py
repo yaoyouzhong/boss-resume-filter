@@ -6,6 +6,7 @@ All app modules/configuration are copied into a fresh temporary directory first.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -192,8 +193,52 @@ def main():
             assert len(app.result_tree.get_children()) == 3
             assert next(c for c in load_candidates_all(sandbox / "candidates_all.json") if c["name"] == "陈样例")["review_passed_at"]
             assert not errors, errors
-            app.on_closing()
             print("PASS GUI reopen: 3 records and review preserved")
+            # Exercise actual settings controls and migration service with an
+            # isolated location file. No native environment or user paths are changed.
+            import paths
+            with tempfile.TemporaryDirectory(prefix="boss-directory-switch-") as other_directory:
+                location_root = Path(other_directory)
+                default = location_root / "default"
+                target = location_root / "destination"
+                target.mkdir()
+                with (
+                    patch.object(paths, "_frozen_desktop", return_value=True),
+                    patch.object(paths, "get_default_data_dir", return_value=default),
+                    patch.object(gui_main.BossFilterGUI, "_schedule_api_key_resolution"),
+                ):
+                    paths._write_json(paths._location_file(), {"active": str(sandbox)})
+                    app.show_page_api()
+                    root.update_idletasks()
+                    widgets = list(descendants(app.data_maintenance_card))
+                    assert any(str(w.cget("text")) == "数据目录：" + str(sandbox)
+                               for w in widgets if w.winfo_class() == "TLabel")
+                    buttons = {str(w.cget("text")): w for w in widgets if w.winfo_class() == "TButton"}
+                    with patch.object(gui_main, "_open_containing_folder") as open_folder:
+                        buttons["打开数据目录"].invoke()
+                    open_folder.assert_called_once_with(str(sandbox / "job_config.json"))
+                    with patch.object(gui_main.filedialog, "askdirectory", return_value=str(target)), \
+                            patch.object(gui_main.messagebox, "ask_confirmation", return_value=False):
+                        buttons["更改数据目录"].invoke()
+                    assert "pending" not in paths._location_state()
+                    with patch.object(gui_main.filedialog, "askdirectory", return_value=str(target)), \
+                            patch.object(gui_main.messagebox, "ask_confirmation", return_value=True), \
+                            patch.object(gui_main.messagebox, "showinfo"):
+                        buttons["更改数据目录"].invoke()
+                    assert paths.get_base_dir() == sandbox
+                    assert not list(target.iterdir())
+                    assert paths._location_state()["pending"] == str(target)
+                    app.on_closing()
+                    before = paths._snapshot(paths._legacy_entries(sandbox), sandbox)
+                    assert paths.initialize_runtime_data() == target
+                    assert paths.get_base_dir() == target
+                    assert paths._snapshot(paths._legacy_entries(target), target) == before
+                    assert paths._snapshot(paths._legacy_entries(sandbox), sandbox) == before
+                    assert paths.initialize_runtime_data() == target
+                    assert hashlib.sha256((target / "candidates_all.json").read_bytes()).digest() == hashlib.sha256((sandbox / "candidates_all.json").read_bytes()).digest()
+                    assert len(load_candidates_all(target / "candidates_all.json")) == 3
+                    assert not errors, errors
+                    print("PASS settings open/cancel/change directory; verified restart migration keeps source and three records")
 
 
 if __name__ == "__main__":
