@@ -4,6 +4,9 @@ import ast
 import hashlib
 import os
 import zipfile
+import runpy
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -201,3 +204,74 @@ def test_macos_release_metadata_keeps_download_and_executable_digests_distinct()
         assert metadata["macos"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
         assert metadata["macos"]["executable_sha256"] == hashlib.sha256(b"synthetic executable").hexdigest()
         assert metadata["macos"]["sha256"] != metadata["macos"]["executable_sha256"]
+
+
+def test_official_dmg_build_uses_udzo_and_verifies_completed_image():
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "BOSS_ResumeFilter.app").mkdir()
+        image = root / "BOSS_ResumeFilter.dmg"
+        builder = Mock(side_effect=lambda **_: image.write_bytes(b"synthetic DMG"))
+        with (
+            patch.object(build, "DIST_DIR", root),
+            patch.dict(sys.modules, {"dmgbuild": SimpleNamespace(build_dmg=builder)}),
+            patch.object(build.subprocess, "run") as verify,
+        ):
+            assert build._create_mac_dmg() == image
+        assert builder.call_args.kwargs["settings"]["format"] == "UDZO"
+        assert builder.call_args.kwargs["settings"]["symlinks"] == {"Applications": "/Applications"}
+        verify.assert_called_once_with(["hdiutil", "verify", str(image)], check=True, timeout=120)
+
+
+def test_official_dmg_build_stops_on_invalid_or_missing_image():
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "BOSS_ResumeFilter.app").mkdir()
+        image = root / "BOSS_ResumeFilter.dmg"
+        builder = Mock()
+        with (
+            patch.object(build, "DIST_DIR", root),
+            patch.dict(sys.modules, {"dmgbuild": SimpleNamespace(build_dmg=builder)}),
+            patch.object(build.subprocess, "run") as verify,
+        ):
+            try:
+                build._create_mac_dmg()
+            except RuntimeError:
+                verify.assert_not_called()
+            else:
+                raise AssertionError("Missing DMG must stop the build")
+            builder.side_effect = lambda **_: image.write_bytes(b"corrupt synthetic DMG")
+            verify.side_effect = subprocess.CalledProcessError(1, ["hdiutil", "verify"])
+            try:
+                build._create_mac_dmg()
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("Failed hdiutil verify must stop the build")
+
+
+def _font_test_module():
+    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "manual/verify_codex_subscription.py"))
+
+
+def test_codex_certificate_font_on_mac_never_requires_windir():
+    from PIL import ImageFont
+    module = _font_test_module()
+    with patch.object(sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), patch.object(ImageFont, "truetype") as font:
+        assert module["certificate_font"]() is font.return_value
+        assert font.call_args.args == (str(Path("/System/Library/Fonts/PingFang.ttc")), 44)
+
+
+def test_codex_certificate_font_keeps_windows_path_and_reports_missing_cjk_font():
+    from PIL import ImageFont
+    module = _font_test_module()
+    with patch.object(sys, "platform", "win32"), patch.dict(os.environ, {"WINDIR": "C:/Windows"}), patch.object(ImageFont, "truetype") as font:
+        assert module["certificate_font"]() is font.return_value
+        assert font.call_args.args == (str(Path("C:/Windows") / "Fonts/msyh.ttc"), 44)
+    with patch.object(sys, "platform", "darwin"), patch.dict(os.environ, {}, clear=True), patch.object(ImageFont, "truetype", side_effect=OSError):
+        try:
+            module["certificate_font"]()
+        except RuntimeError as exc:
+            assert "中文测试字体" in str(exc)
+        else:
+            raise AssertionError("Unreadable Chinese fonts must not yield a misleading image")

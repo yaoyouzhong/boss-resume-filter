@@ -565,7 +565,7 @@ def _create_mac_dmg():
     dmg_size_mb = int(app_size_mb) + 50
 
     settings = {
-        'format': 'UDBZ',
+        'format': 'UDZO',
         'size': f'{dmg_size_mb}m',
         'files': [str(app_dir)],
         'symlinks': {'Applications': '/Applications'},
@@ -586,6 +586,10 @@ def _create_mac_dmg():
         volume_name='BOSS简历筛选器',
         settings=settings,
     )
+
+    if not dmg_path.is_file() or dmg_path.stat().st_size <= 0:
+        raise RuntimeError("DMG 构建未生成有效文件")
+    subprocess.run(["hdiutil", "verify", str(dmg_path)], check=True, timeout=120)
 
     size_mb = dmg_path.stat().st_size / (1024 * 1024)
     print(f"  [OK] DMG: {dmg_path} ({size_mb:.1f} MB)")

@@ -89,6 +89,7 @@ from result_controller import (
     result_cache_key,
     result_sort_value,
     candidate_result_score,
+    refresh_review_candidates,
 )
 from gui_app_shell import PAGE_SPECS, TRAFFIC_LIGHT_BASE_SIZE, PageIndex
 import run_presenter
@@ -11582,6 +11583,7 @@ class BossFilterGUI:
     def refresh_results(self, force=False):
         """刷新结果 - 增强版：支持表头排序、颜色标记和岗位+日期过滤"""
         if not hasattr(self, 'result_tree') or self.result_tree is None:
+            self._refresh_candidate_review_from_snapshot()
             return
 
         current_job = self.result_job_var.get() if hasattr(self, 'result_job_var') else ""
@@ -11667,6 +11669,7 @@ class BossFilterGUI:
             self._toggle_result_empty_state(state.visible_count == 0)
             self._tree_original_order = None
             self._update_result_review_button_state()
+            self._refresh_candidate_review_from_snapshot(state.all_candidates)
         except Exception as e:
             self.append_log(f"加载结果失败：{e}")
 
@@ -17194,6 +17197,27 @@ class BossFilterGUI:
             self._candidate_review_index = target
             self._render_candidate_review_workbench()
 
+    def _refresh_candidate_review_from_snapshot(self, candidates=None):
+        """Update a live review window when the result snapshot changes on the UI thread."""
+        window = getattr(self, 'candidate_review_window', None)
+        if window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if candidates is None:
+            try:
+                candidates = load_candidates_all(CANDIDATES_PATH)
+            except Exception as exc:
+                logger.warning("刷新候选人复核工作台数据失败：%s", exc)
+                return
+        self._candidate_review_candidates = refresh_review_candidates(
+            getattr(self, '_candidate_review_candidates', []) or [], candidates,
+        )
+        self._render_candidate_review_workbench()
+
     def _candidate_review_action_saved(self, current_key):
         """Refresh persisted data while keeping the current candidate selected."""
         old_index = getattr(self, '_candidate_review_index', 0)
@@ -17206,15 +17230,7 @@ class BossFilterGUI:
         except Exception as exc:
             logger.warning("刷新候选人复核工作台数据失败：%s", exc)
             persisted_candidates = []
-        persisted_by_key = {
-            self._candidate_identity_key(candidate): candidate
-            for candidate in persisted_candidates
-            if self._candidate_identity_key(candidate)[0]
-        }
-        candidates = [
-            persisted_by_key.get(self._candidate_identity_key(candidate), candidate)
-            for candidate in session_candidates
-        ]
+        candidates = refresh_review_candidates(session_candidates, persisted_candidates)
         self._candidate_review_candidates = candidates
         if not candidates:
             self._candidate_review_index = 0

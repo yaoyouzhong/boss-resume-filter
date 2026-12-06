@@ -1,0 +1,82 @@
+"""Synthetic score semantics and open review snapshot regressions."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from openpyxl import load_workbook
+
+import bossmaster
+import gui_main
+
+
+def test_rejected_excel_keeps_actual_score_and_separate_rule_reference():
+    candidate = {
+        "geek_id": "ext-synthetic", "name": "周样例", "source": "external",
+        "job_name": "合成岗位", "match_score": 0, "rule_score": 75,
+        "qualification_status": "rejected", "qualification_reasons": ["经验不足"],
+        "resume_eval_adjustment": 5, "resume_eval_reason": "仅供参考的合成意见",
+    }
+    with TemporaryDirectory() as directory:
+        output = Path(directory) / "export.xlsx"
+        assert bossmaster.export_to_excel([candidate], str(output), preserve_input=True)
+        workbook = load_workbook(output, data_only=True)
+        try:
+            for sheet in (workbook["全部候选人"], workbook["合成岗位"]):
+                rows = list(sheet.values)
+                row = dict(zip(rows[0], rows[1]))
+                assert row["匹配分"] == 0
+                assert row["参考匹配分"] == 75
+                assert "规则" in row["参考分说明"] and "不含 AI" in row["参考分说明"]
+                assert "不改变淘汰结论" in row["参考分说明"]
+                assert row["简历评估"] == "+5"
+            summary = list(workbook["统计摘要"].values)
+            assert dict(zip(summary[0], summary[1]))["平均分"] == "0.0"
+        finally:
+            workbook.close()
+    assert candidate["match_score"] == 0 and candidate["rule_score"] == 75
+
+
+def test_result_refresh_updates_open_review_from_full_persisted_snapshot():
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "candidates.json"
+        stale = {"geek_id": "same", "job_uuid": "c368c3b9-e03e-4c20-ae5b-d47fd97bce50", "job_name": "岗位一", "match_score": 81}
+        other = {"geek_id": "same", "job_uuid": "d368c3b9-e03e-4c20-ae5b-d47fd97bce51", "job_name": "岗位二", "match_score": 70}
+        current = {**stale, "match_score": 50, "llm_evaluated": True, "llm_reason": "合成评估新结果"}
+        path.write_text(json.dumps([current, other]), encoding="utf-8")
+        app = gui_main.BossFilterGUI.__new__(gui_main.BossFilterGUI)
+        app.result_tree = Mock()
+        app.result_tree.get_children.return_value = []
+        for attr, value in (("result_job_var", "岗位一"), ("result_view_var", "推荐候选人"),
+                            ("result_show_blacklist_var", False)):
+            variable = Mock()
+            variable.get.return_value = value
+            setattr(app, attr, variable)
+        app.colors = {"bg_tree_tag_high": "white", "bg_tree_tag_mid": "white", "bg_tree_tag_low": "white"}
+        app._sort_bound = True
+        app._toggle_result_empty_state = Mock()
+        app._update_result_review_button_state = Mock()
+        app.append_log = Mock()
+        app.candidate_review_window = Mock()
+        app.candidate_review_window.winfo_exists.return_value = True
+        app._candidate_review_candidates = [other, stale]
+        app._candidate_review_index = 1
+        app._render_candidate_review_workbench = Mock()
+        with patch.object(gui_main, "CANDIDATES_PATH", path):
+            app.refresh_results(force=True)
+        app.append_log.assert_not_called()
+        assert app.result_tree_data == []  # AI result moved outside the active table view.
+        assert [c["match_score"] for c in app._candidate_review_candidates] == [70, 50]
+        assert app._candidate_review_candidates[1]["llm_reason"] == "合成评估新结果"
+        assert app._candidate_review_index == 1
+        app._render_candidate_review_workbench.assert_called_once()
+        # Review can also be opened from home/todo before the result page exists.
+        app.result_tree = None
+        current["match_score"] = 49
+        path.write_text(json.dumps([current, other]), encoding="utf-8")
+        app._render_candidate_review_workbench.reset_mock()
+        with patch.object(gui_main, "CANDIDATES_PATH", path):
+            app.refresh_results(force=True)
+        assert app._candidate_review_candidates[1]["match_score"] == 49
+        assert app._candidate_review_index == 1
+        app._render_candidate_review_workbench.assert_called_once()

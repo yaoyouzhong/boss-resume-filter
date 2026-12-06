@@ -1387,6 +1387,13 @@ def export_to_excel(
         data = []
         for i, c in enumerate(sorted_candidates):
             score = c.get('match_score', 0)
+            reference_score = c.get('rule_score')
+            has_reference = (
+                c.get('qualification_status') == 'rejected'
+                and isinstance(reference_score, (int, float))
+                and not isinstance(reference_score, bool)
+                and reference_score > 0
+            )
             # 根据匹配分计算推荐指数
             if score >= SCORE_THRESHOLD_STRONG:
                 recommend_level = "强烈推荐"
@@ -1460,6 +1467,11 @@ def export_to_excel(
                 '技能': _format_skills(c, summary_info['skills']),
                 # ③ 评估
                 '匹配分': score,
+                '参考匹配分': reference_score if has_reference else '',
+                '参考分说明': (
+                    '仅为规则匹配参考，不含 AI 评估调整，不改变淘汰结论'
+                    if has_reference else ''
+                ),
                 '推荐指数': recommend_level,
                 '技能匹配': c.get('skill_match_ratio', ''),
                 '评分拆解': _format_score_breakdown(c),
@@ -1502,7 +1514,7 @@ def export_to_excel(
         columns = [
             '序号', '岗位', '姓名', '性别', 'geek_id', '来源渠道',
             '年龄', '工作年限', '学历', '学历明细', '薪资', '求职状态', '城市', '最近公司', '技能',
-            '匹配分', '推荐指数', '技能匹配', '评分拆解', '评分解释', '命中证据',
+            '匹配分', '参考匹配分', '参考分说明', '推荐指数', '技能匹配', '评分拆解', '评分解释', '命中证据',
             '简历评估', '简历评估理由', '技能深度', '经验质量', '行业匹配', '发展潜力',
             '是否屏蔽', '是否打招呼', '跟进状态', '跟进备注', '跟进时间', '下次跟进',
             '人工反馈', '反馈原因', '反馈备注', '反馈时间',
@@ -1607,6 +1619,7 @@ def export_to_excel(
                 '年龄': 8, '工作年限': 10, '学历': 8, '学历明细': 30,
                 '薪资': 12, '求职状态': 10, '城市': 10, '最近公司': 20,
                 '技能': 30, '匹配分': 10, '推荐指数': 12, '技能匹配': 12,
+                '参考匹配分': 14, '参考分说明': 55,
                 '评分拆解': 28, '评分解释': 55, '命中证据': 55,
                 '简历评估': 10, '简历评估理由': 55, '技能深度': 10,
                 '经验质量': 10, '行业匹配': 10, '发展潜力': 10,

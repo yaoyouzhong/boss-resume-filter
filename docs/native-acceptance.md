@@ -61,6 +61,8 @@ xcrun stapler validate dist/BOSS_ResumeFilter.app
 | 去重 | 同岗位再次导入同三份简历 | 跳过 3 人，库内仍 3 人 |
 | 复核 | 在复核工作台确认陈样例通过 | 分数不变，复核状态保存 |
 | Excel | 导出「外部导入」当前结果，用 Excel/兼容读取器打开 | 三人均在，评分及复核信息一致 |
+| 淘汰参考分 | 查看周样例的 Excel 记录 | 实际匹配分 0、参考匹配分 75，参考分说明不含 AI 调整且不改变淘汰结论；统计平均分仍使用实际分 |
+| 评估后复核 | 保持复核窗口打开，再完成合成 AI 评估 | 当前人、顺序和资料视图保留，评分、评估理由及操作自动刷新；从首页打开的复核窗口也适用 |
 | 重启 | 正常退出后从同一原生入口重新打开 | 三人、岗位及复核状态保留 |
 | 安全分发 | Mac 检查签名、公证及 Gatekeeper | 单独标明通过/失败/缺凭证受阻，不能以源码测试替代 |
 
@@ -79,3 +81,5 @@ python tests/manual/verify_native_candidate.py
 ```
 
 最后一条启动真实 Tk 源码 GUI，复制源文件和公开模板到临时目录，验证导入对话框、去重、人工复核、Excel 和重新打开；Linux 需要可用显示（可使用独立 Xvfb）。它使用合成数据、禁止网络、不读取真实凭据，不能替代 EXE/DMG 原生验收。全量回归中的平台模拟测试不启动 Word 或 PowerShell。
+
+Mac 的官方 DMG 构建使用 UDZO 格式，产物非空且 `hdiutil verify` 成功后才报告完成；失败不能用诊断镜像替代正式候选。`tests/manual/verify_codex_subscription.py --live` 会使用本机已登录订阅，合成证书图的中文字体按 Windows/macOS/Linux 选择；Windows 保留原有 WINDIR 字体路径，Mac 不依赖 WINDIR。没有中文字体时明确停止，不用缺字图继续测试。

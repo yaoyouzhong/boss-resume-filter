@@ -127,6 +127,32 @@ def main():
             saved = load_candidates_all(sandbox / "candidates_all.json")
             assert next(c for c in saved if c["name"] == "陈样例")["review_passed_at"]
             print("PASS GUI review persisted")
+            # Real worker/scoring/persistence/UI callbacks with only AI transport
+            # replaced by a deterministic synthetic result. No CLI/account access.
+            import llm_eval
+            candidate = next(c for c in records if c["name"] == "林样例")
+            app._open_candidate_review_workbench(candidate, candidates=records)
+            review_window = app.candidate_review_window
+            app._show_candidate_review_view("detail")
+            assert "匹配分 81" in app.candidate_review_meta_var.get()
+            app.api_config = {"api_provider": "codex", "base_url": "codex://local", "model": "synthetic"}
+            with (
+                patch.object(llm_eval, "_call_llm_api", return_value=llm_eval.LLMEvalResult(
+                    success=True, adjustment=5, reason="合成评估刷新验证", model="synthetic",
+                )),
+                patch.object(gui_main.messagebox, "ask_confirmation", return_value=True),
+                patch.object(gui_main.messagebox, "show_result"),
+            ):
+                assert app._retry_external_resume_evaluation(candidate, parent=review_window)
+                wait_for(root, lambda: not app._ai_evaluating_ids, errors)
+            assert app.candidate_review_window is review_window
+            assert "匹配分 86" in app.candidate_review_meta_var.get(), app.candidate_review_meta_var.get()
+            assert "合成评估刷新验证" in app.candidate_review_detail_text.get("1.0", "end")
+            assert app._candidate_review_view_name == "detail"
+            print("PASS open GUI review refreshed after synthetic AI evaluation: 81 -> 86")
+            review_window.destroy()
+            app.candidate_review_window = None
+            app.api_config = {}
             app.result_job_var.set(JOB)
             app.result_view_var.set("外部导入")
             app.refresh_results(force=True)
@@ -138,6 +164,11 @@ def main():
             values = list(workbook.active.values)
             assert all(any(name in str(cell) for row in values for cell in row)
                        for name in ("林样例", "陈样例", "周样例"))
+            exported = [dict(zip(values[0], row)) for row in values[1:]]
+            rejected = next(row for row in exported if row["姓名"] == "周样例")
+            assert rejected["匹配分"] == 0 and rejected["参考匹配分"] == 75
+            assert "不含 AI" in rejected["参考分说明"]
+            assert next(row for row in exported if row["姓名"] == "林样例")["匹配分"] == 86
             workbook.close()
             print("PASS GUI Excel export reopened with all 3 samples")
             app.on_closing()

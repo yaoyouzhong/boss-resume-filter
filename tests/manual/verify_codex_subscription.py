@@ -23,8 +23,28 @@ CONFIG = {
 }
 
 
+def certificate_font():
+    """Load a Chinese font for the synthetic image without cross-OS assumptions."""
+    from PIL import ImageFont
+
+    if sys.platform == "win32":
+        candidates = [Path(os.environ["WINDIR"]) / "Fonts" / "msyh.ttc"]
+    elif sys.platform == "darwin":
+        candidates = [Path("/System/Library/Fonts/PingFang.ttc"),
+                      Path("/System/Library/Fonts/STHeiti Medium.ttc"),
+                      Path("/Library/Fonts/Arial Unicode.ttf")]
+    else:
+        candidates = [Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")]
+    for candidate in candidates:
+        try:
+            return ImageFont.truetype(str(candidate), 44)
+        except OSError:
+            continue
+    raise RuntimeError("未找到可用的中文测试字体，请安装本平台中文字体后重试")
+
+
 def live(output, resume=False):
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
     from codex_adapter import ADAPTER
     from education_certificate import recognize_certificate_image
     from job_ai_parser import enhance_config_with_ai
@@ -117,9 +137,7 @@ def live(output, resume=False):
         assert result and not result.get("error") and result.get("filled"), result
 
         source = Path(directory) / "synthetic-certificate.png"
-        font = ImageFont.truetype(
-            str(Path(os.environ["WINDIR"]) / "Fonts" / "msyh.ttc"), 44
-        )
+        font = certificate_font()
         with Image.new("RGB", (1500, 950), "white") as image:
             draw = ImageDraw.Draw(image)
             for index, text in enumerate(
