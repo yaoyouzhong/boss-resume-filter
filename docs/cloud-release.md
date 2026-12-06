@@ -20,6 +20,10 @@ Gitee 使用有权管理目标仓库 Release、附件和 tag 的账号，在 [Gi
 
 网络策略须允许 GitHub API/仓库、Actions 的实际 Artifact 重定向下载域和 Gitee API/仓库及其附件传输域。沿用环境代理和 CA 配置，保持 TLS 校验；只读可达性与写入授权分别核验。
 
+用户已明确允许以后云端发布的 Gitee 沿用环境现有代理，不再逐次询问。冻结发布入口默认 `--gitee-network environment`，GitHub/Gitee 共用既有环境网络和 CA；不修改 DNS、代理地址、`NO_PROXY` 或 TLS 校验。国内本机如需直连，可显式选择 `--gitee-network direct`；其他底层入口可用 `BOSS_RELEASE_GITEE_NETWORK=environment` 选择相同路径。不因为 Gitee 是国内站点就强制云端绕过代理。API、Git、附件上传和下载必须使用同一已验证路径。
+
+Git 读取和推送都复用本进程内的 Gitee 身份，避免把匿名 Git 的拒绝误判为令牌不可用；授权头不写入磁盘或 argv。PR 查询兼容当前实测的 gh 2.46：只向 `gh pr view --json` 请求其支持字段，再从 REST 获取 base SHA；两次快照必须具有相同 PR/head/base 分支和状态，保留目标 master 变化门禁。Squash 通过临时 body 文件保留 PR 正文并显式带入所需 Codex 尾注，合并后仍复核实际提交 tree 和尾注。
+
 ## 无远端写入预检
 
 发布环境与产品构建的 `pack_venv` 分开。工具 checkout 中先创建不包含系统 site-packages 的环境并只安装发布依赖：

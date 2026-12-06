@@ -33,6 +33,14 @@ def _is_gitee_git_command(command: Any) -> bool:
     )
 
 
+def gitee_uses_environment_network() -> bool:
+    """Select the existing environment network explicitly for Cloud releases."""
+    mode = os.environ.get("BOSS_RELEASE_GITEE_NETWORK", "direct")
+    if mode not in {"direct", "environment"}:
+        raise ValueError("BOSS_RELEASE_GITEE_NETWORK must be direct or environment")
+    return mode == "environment"
+
+
 def _gitee_direct_environment(source: dict[str, str] | None = None) -> dict[str, str]:
     """Return an environment that bypasses proxies only for Gitee hosts."""
     env = dict(source or os.environ)
@@ -83,7 +91,7 @@ class HiddenSubprocess:
     def _prepare_kwargs(self, command: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
         prepared = dict(kwargs)
         show_window = bool(prepared.pop("show_window", False))
-        if _is_gitee_git_command(command):
+        if _is_gitee_git_command(command) and not gitee_uses_environment_network():
             prepared["env"] = _gitee_direct_environment(prepared.get("env"))
         if self._platform != "win32":
             return prepared

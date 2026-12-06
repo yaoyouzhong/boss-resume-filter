@@ -38,7 +38,7 @@ if str(_BUILD_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_BUILD_SCRIPTS_DIR))
 import release_retry  # noqa: E402
 from release_workspace import product_root  # noqa: E402
-from subprocess_utils import hidden_subprocess  # noqa: E402
+from subprocess_utils import gitee_uses_environment_network, hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
 
@@ -4325,10 +4325,10 @@ def _gitee_session(retries=3):
     自动重试 5xx/429/连接错误（3 次），减少 Gitee 服务不稳定导致的失败。
     """
     session = requests.Session()
-    # Gitee is the domestic mirror.  API calls, uploads, redirects and asset
-    # downloads must stay direct even when the process configures GitHub proxy
-    # variables globally.
-    session.trust_env = False
+    # Domestic local publishing retains direct access by default. Cloud's
+    # explicit environment mode preserves inherited proxy and CA settings for
+    # every API/upload/download request without changing those settings.
+    session.trust_env = gitee_uses_environment_network()
     retry = Retry(
         total=retries,
         backoff_factor=1,        # 1s, 2s, 4s

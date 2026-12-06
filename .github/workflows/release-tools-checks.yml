@@ -16,6 +16,7 @@ on:
       - subprocess_utils.py
       - tests/unit/test_release*.py
       - tests/unit/test_native_release_gate.py
+      - tests/unit/test_pr_delivery.py
 
 permissions:
   contents: read

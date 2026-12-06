@@ -727,17 +727,8 @@ def require_local_gitee_access() -> str:
     return token
 
 
-def _sanitized_git_push(
-    url: str,
-    refspec: str,
-    token: str,
-    *,
-    remote_ref: str = "",
-    expected_commit: str = "",
-) -> None:
-    expected_url = f"https://gitee.com/{GITEE_OWNER}/{GITEE_REPO}.git"
-    if url != expected_url:
-        _fail("Gitee 推送地址不是预期仓库的官方 HTTPS 地址")
+def gitee_git_environment(token: str) -> dict[str, str]:
+    """Authenticate release Git reads/writes only in their process environment."""
     if not token:
         _fail("Gitee 推送缺少已配置授权")
     # Auth belongs to this process only, never an argv, remote URL or git file.
@@ -769,6 +760,23 @@ def _sanitized_git_push(
         "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never",
         "GIT_ASKPASS": "", "SSH_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never",
     })
+    return git_env
+
+
+def _sanitized_git_push(
+    url: str,
+    refspec: str,
+    token: str,
+    *,
+    remote_ref: str = "",
+    expected_commit: str = "",
+) -> None:
+    expected_url = f"https://gitee.com/{GITEE_OWNER}/{GITEE_REPO}.git"
+    if url != expected_url:
+        _fail("Gitee 推送地址不是预期仓库的官方 HTTPS 地址")
+    git_env = gitee_git_environment(token)
+    basic = base64.b64encode(f"{GITEE_OWNER}:{token}".encode("utf-8")).decode("ascii")
+    auth_header = f"Authorization: Basic {basic}"
     encoded = quote(token, safe="")
     encoded_patterns = [
         re.compile(re.sub(r"%[0-9A-F]{2}", lambda match: f"(?i:{match[0]})", re.escape(value)))

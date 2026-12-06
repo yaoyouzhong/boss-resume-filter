@@ -63,6 +63,7 @@ def _args(root):
 
 def _pr(merged=False):
     return {
+        "body": "Synthetic approved PR body\n\nLiteral `$(never-run)` text.",
         "merged": merged, "state": "closed" if merged else "open", "draft": True,
         "head": {"sha": CANDIDATE, "ref": "codex/release-v2.37", "repo": {"full_name": REPO}},
         "base": {"ref": "master", "sha": BASE},
@@ -180,6 +181,11 @@ def _execution(root, args, *, merged=False, access=True, results=None,
 
     def action(_root, *arguments):
         assert arguments[:3] in {("gh", "pr", "ready"), ("gh", "pr", "merge")}, arguments
+        if arguments[:3] == ("gh", "pr", "merge"):
+            body = Path(arguments[arguments.index("--body-file") + 1]).read_text(encoding="utf-8")
+            assert body.startswith(pr["body"])
+            assert body.count("Co-authored-by: Codex <codex@openai.com>") == 1
+            assert arguments[arguments.index("--match-head-commit") + 1] == CANDIDATE
         mutations.append(arguments)
         return ""
 

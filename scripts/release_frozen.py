@@ -407,8 +407,16 @@ def execute(args, root):
             if checked.get("headRefOid") != args.candidate_sha:
                 raise FrozenReleaseError("PR head changed after checks")
             # Server-side match prevents a concurrent push from changing what merges.
-            _run(root, "gh", "pr", "merge", str(args.pr), "--repo", args.repo,
-                "--squash", "--match-head-commit", args.candidate_sha)
+            with tempfile.TemporaryDirectory(prefix="release-squash-") as temporary:
+                body_file = Path(temporary) / "body.md"
+                body = str(pr.get("body") or "").rstrip()
+                trailer = "Co-authored-by: Codex <codex@openai.com>"
+                if trailer not in body.splitlines():
+                    body = f"{body}\n\n{trailer}".lstrip()
+                body_file.write_text(body + "\n", encoding="utf-8")
+                _run(root, "gh", "pr", "merge", str(args.pr), "--repo", args.repo,
+                    "--squash", "--match-head-commit", args.candidate_sha,
+                    "--body-file", str(body_file))
             pr = _api(root, f"repos/{args.repo}/pulls/{args.pr}")
         if not pr.get("merged") or not pr.get("merge_commit_sha"):
             raise FrozenReleaseError("PR has no observed merge commit; inspect before retry")
@@ -479,6 +487,8 @@ def _parser():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--authorization", default="")
     parser.add_argument("--report", type=Path, help="Write a safe preflight/result report outside product source")
+    parser.add_argument("--gitee-network", choices=("environment", "direct"), default="environment",
+                        help="Cloud defaults to existing environment proxy/CA; direct is explicit")
     return parser
 
 
@@ -486,6 +496,7 @@ def main():
     import release_runtime
     # Help and parser errors need no environment setup; all real operations do.
     args = _parser().parse_args()
+    os.environ["BOSS_RELEASE_GITEE_NETWORK"] = args.gitee_network
     for name in ("candidate_sha", "source_tree", "base_sha"):
         if not re.fullmatch(r"[0-9a-f]{40}", getattr(args, name)):
             raise SystemExit(f"Invalid {name}; expected a full Git object ID")
@@ -495,6 +506,12 @@ def main():
         raise SystemExit("Invalid repository, PR, run or content identity")
     release_runtime.run_in_release_venv(__file__)
     root = select_product_root(args.product_root)
+    # Gitee can reject anonymous Git even when authenticated API access works.
+    # Reuse the publisher's existing credential transport for pre-merge reads;
+    # keep the value out of argv, repository configuration and report files.
+    if os.environ.get("GITEE_TOKEN"):
+        import release_ci
+        os.environ.update(release_ci.gitee_git_environment(os.environ["GITEE_TOKEN"]))
     if args.repo != "yaoyouzhong/boss-resume-filter":
         raise SystemExit("This tool version is bound to yaoyouzhong/boss-resume-filter")
     args.candidate_receipt = args.candidate_receipt.resolve(strict=True)

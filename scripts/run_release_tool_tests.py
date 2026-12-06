@@ -78,7 +78,9 @@ def main() -> int:
     os.environ.setdefault("BOSS_RESUME_FILTER_DISABLE_GUARD_PERSISTENCE", "1")
     os.environ.setdefault("BOSS_RESUME_FILTER_DISABLE_DATA_MIGRATION", "1")
     sys.addaudithook(_offline_guard)
-    files = sorted(set(UNIT_DIR.glob("test_release*.py")) | {UNIT_DIR / "test_native_release_gate.py"})
+    files = sorted(set(UNIT_DIR.glob("test_release*.py")) | {
+        UNIT_DIR / "test_native_release_gate.py", UNIT_DIR / "test_pr_delivery.py",
+    })
     if not files or any(not path.is_file() for path in files):
         print("FAIL release-tool test suite is missing")
         return 1
