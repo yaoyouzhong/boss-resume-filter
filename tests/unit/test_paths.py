@@ -418,3 +418,126 @@ def test_separated_data_directory_update_helper_uses_active_cache_not_exe_folder
             assert cache == data / "updates" / "2.35"
             assert updater._is_managed_windows_update_dir(cache)
             assert not updater._is_managed_windows_update_dir(exe.parent / "updates" / "2.35")
+
+
+def _write_historical_resume_fixture(root):
+    from copy import deepcopy
+    root.mkdir()
+    (root / "resumes").mkdir()
+    original = root / "resumes" / "synthetic_g1_20260701090000.txt"
+    original.write_text("synthetic historical resume", encoding="utf-8")
+    candidate = {"name": "合成记录", "geek_id": "g1", "job_name": "合成岗位",
+                 "match_score": 81, "rule_score": 75, "recommend_level": "强烈推荐",
+                 "resume_file": str(original), "resume_imported_at": "2026-07-01 09:00:00",
+                 "resume_eval_adjustment": 6, "resume_eval_reason": "既有合成评估",
+                 "resume_eval_model": "synthetic", "resume_eval_at": "2026-07-01 09:01:00"}
+    records = [candidate, {**deepcopy(candidate), "geek_id": "g2"},
+               {**candidate, "geek_id": "g3", "resume_file": f"resumes/{original.name}"},
+               {**candidate, "geek_id": "g4", "resume_file": str(root / "resumes/missing.txt")},
+               {**candidate, "geek_id": "g5", "resume_file": str(root.parent / "external" / original.name)},
+               {**candidate, "geek_id": "g6", "resume_file": str(root / "resumes/../outside.txt")}]
+    (root / "job_config.json").write_text(json.dumps({"job_requirements": {"合成岗位": {"min_exp": 3}}}), encoding="utf-8")
+    for name in ("candidates_all.json", "candidates_all.json.bak", "candidates_all.backup-legacy.json"):
+        (root / name).write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+    return records, original
+
+
+def test_v220_absolute_managed_paths_rebase_only_verified_copies_and_keep_evaluation():
+    from data_recovery import ensure_runtime_data_schema
+    from resume_store import resolve_managed_resume, audit_managed_resumes
+    from storage import load_candidates_all
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        old, new, custom = root / "old", root / "new", root / "custom"
+        records, resume = _write_historical_resume_fixture(old)
+        external = root / "external" / resume.name
+        external.parent.mkdir()
+        external.write_bytes(resume.read_bytes())  # same basename and bytes must not authorize outside file
+        (old / "outside.txt").write_text("not managed", encoding="utf-8")
+        before = paths._snapshot(list(old.iterdir()), old)
+        paths._migrate_directory(old, new, legacy=True)
+        for name in ("candidates_all.json", "candidates_all.json.bak", "candidates_all.backup-legacy.json"):
+            migrated = json.loads((new / name).read_text(encoding="utf-8"))
+            for i, row in enumerate(migrated):
+                expected = dict(records[i])
+                if i < 2:
+                    expected["resume_file"] = f"resumes/{resume.name}"
+                assert row == expected
+        assert paths._snapshot(list(old.iterdir()), old) == before
+        ensure_runtime_data_schema(new)
+        loaded = load_candidates_all(new / "candidates_all.json")
+        for row in loaded[:3]:
+            assert resolve_managed_resume(row["resume_file"], base_dir=new, require_exists=True).read_bytes() == resume.read_bytes()
+            assert row["resume_eval_adjustment"] == 6 and row["match_score"] == 81
+        audit = audit_managed_resumes(loaded, base_dir=new)
+        assert audit.valid_reference_count == 3 and audit.orphan_file_count == 0
+        paths._migrate_directory(new, custom, request_id="switch")
+        paths._migrate_directory(new, custom, request_id="switch")
+        for row in load_candidates_all(custom / "candidates_all.json")[:3]:
+            assert resolve_managed_resume(row["resume_file"], base_dir=custom, require_exists=True).read_bytes() == resume.read_bytes()
+            assert row["resume_eval_adjustment"] == 6 and row["match_score"] == 81
+        assert paths._snapshot(list(old.iterdir()), old) == before
+
+
+def test_historical_rebase_retry_validates_transformed_snapshot_and_rejects_tampering():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        old, target = root / "old", root / "target"
+        records, resume = _write_historical_resume_fixture(old)
+        before = paths._snapshot(list(old.iterdir()), old)
+        paths._migrate_directory(old, target, request_id="retry")
+        paths._migrate_directory(old, target, request_id="retry")
+        (target / "resumes" / resume.name).write_bytes(b"changed copy")
+        try:
+            paths._migrate_directory(old, target, request_id="retry")
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Tampered copy must not activate")
+        assert paths._snapshot(list(old.iterdir()), old) == before
+        assert (target / "resumes" / resume.name).read_bytes() == b"changed copy"
+
+
+def test_historical_rebase_failure_never_publishes_partial_target():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        old, target = root / "old", root / "target"
+        _write_historical_resume_fixture(old)
+        before = paths._snapshot(list(old.iterdir()), old)
+        with patch.object(paths, "_write_json", side_effect=OSError("synthetic stage publication failure")):
+            try:
+                paths._migrate_directory(old, target)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("Migration failure must stop publication")
+        assert not target.exists()
+        assert not list(root.glob(".BOSS_ResumeFilter-migration-*"))
+        assert paths._snapshot(list(old.iterdir()), old) == before
+
+
+def test_historical_startup_migration_and_conflict_fallback_preserve_evaluation():
+    from storage import load_candidates_all
+    from resume_store import resolve_managed_resume
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        old = root / "old"
+        _, resume = _write_historical_resume_fixture(old)
+        before = paths._snapshot(list(old.iterdir()), old)
+        initial, target = root / "default", root / "new"
+        target.mkdir()
+        with patch.object(paths, "_frozen_desktop", return_value=True), \
+                patch.object(paths, "get_default_data_dir", return_value=initial), \
+                patch.object(paths, "_legacy_roots", return_value=[old]):
+            assert paths.initialize_runtime_data() == initial
+            paths._write_json(paths._location_file(), {"active": str(initial)})
+            paths.schedule_data_directory_change(initial, target)
+            (target / "other.txt").write_text("preserve", encoding="utf-8")
+            assert paths.initialize_runtime_data() == initial
+            assert "仍使用原目录" in paths.DATA_DIRECTORY_WARNING
+            assert (target / "other.txt").read_text(encoding="utf-8") == "preserve"
+            assert "pending" not in paths._location_state()
+            row = load_candidates_all(initial / "candidates_all.json")[0]
+            assert row["match_score"] == 81 and row["resume_eval_adjustment"] == 6
+            assert resolve_managed_resume(row["resume_file"], base_dir=initial, require_exists=True).read_bytes() == resume.read_bytes()
+        assert paths._snapshot(list(old.iterdir()), old) == before

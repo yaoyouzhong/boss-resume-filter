@@ -1991,7 +1991,7 @@ class BossFilterGUI:
             "更改数据目录",
             headline="下次启动时迁移数据",
             message="新目录必须为空。配置、候选人、受管简历和备份将复制并校验，旧数据原样保留。",
-            metrics=(("当前目录", str(BASE_DIR)), ("新目录", selected)),
+            detail=f"当前目录：{BASE_DIR}\n新目录：{selected}",
             notice="请选择本人专用的本地文件夹。请先退出应用和应用启动的 Chrome，再重新打开应用。浏览器登录状态不会复制，需要时重新登录。",
             yes_label="保存并在重启时迁移",
             parent=self.root,
@@ -5928,6 +5928,7 @@ class BossFilterGUI:
         self.stats_time_var = widgets.time_var
         self.stats_summary_vars = widgets.summary_vars
         self.stats_tree = widgets.tree
+        self._stats_tree_fingerprint = None
 
     def _load_stats_candidates(self, job_name=None):
         """Load candidates with the current stats filters applied.
@@ -6128,9 +6129,17 @@ class BossFilterGUI:
 
     def refresh_stats(self):
         """刷新数据统计页面 - 按岗位维度聚合"""
+        if getattr(self, 'stats_page', None) is None or not hasattr(self, 'stats_summary_vars') or not hasattr(self, 'stats_tree'):
+            return
+        try:
+            if not self.stats_tree.winfo_exists():
+                return
+        except tk.TclError:
+            return
         # 数据未变 + 过滤条件未变 → 跳过 Treeview 重建，避免页面切换卡顿
         current_job = self.stats_job_var.get() if hasattr(self, 'stats_job_var') else ""
         current_time = self.stats_time_var.get() if hasattr(self, 'stats_time_var') else ""
+        fingerprint = None
         if CANDIDATES_PATH.exists():
             stat = CANDIDATES_PATH.stat()
             fingerprint = (stat.st_mtime, stat.st_size)
@@ -6138,11 +6147,6 @@ class BossFilterGUI:
                     and current_job == self._stats_last_job
                     and current_time == self._stats_last_time):
                 return
-            self._stats_tree_fingerprint = fingerprint
-            self._stats_last_job = current_job
-            self._stats_last_time = current_time
-        elif self._stats_tree_fingerprint is not None:
-            self._stats_tree_fingerprint = None
 
         try:
             candidates = self._load_stats_candidates()
@@ -6164,6 +6168,9 @@ class BossFilterGUI:
                     values=values,
                     tags=('zebra_odd',) if row_index % 2 else (),
                 )
+            self._stats_tree_fingerprint = fingerprint
+            self._stats_last_job = current_job
+            self._stats_last_time = current_time
 
         except Exception as e:
             self.append_log(f"刷新统计失败：{e}")

@@ -6,7 +6,6 @@ All app modules/configuration are copied into a fresh temporary directory first.
 from __future__ import annotations
 
 import json
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -132,8 +131,14 @@ def main():
             assert len(load_candidates_all(sandbox / "candidates_all.json")) == 3
             print("PASS GUI duplicate import: 3 skipped")
             candidate = next(c for c in records if c["name"] == "陈样例")
-            with patch.object(gui_main.messagebox, "ask_confirmation", return_value=True):
+            assert app.stats_page is None
+            with patch.object(app, "append_log", wraps=app.append_log) as log, \
+                    patch.object(gui_main.messagebox, "ask_confirmation", return_value=True):
+                app.refresh_stats()
                 app._confirm_manual_review(None, candidate=candidate)
+            assert app._stats_tree_fingerprint is None
+            assert not any("刷新统计失败" in str(call) for call in log.call_args_list)
+            print("PASS lazy stats refresh before page creation: no error or cache mutation")
             saved = load_candidates_all(sandbox / "candidates_all.json")
             assert next(c for c in saved if c["name"] == "陈样例")["review_passed_at"]
             print("PASS GUI review persisted")
@@ -183,6 +188,13 @@ def main():
             assert next(row for row in exported if row["姓名"] == "林样例")["匹配分"] == 86
             workbook.close()
             print("PASS GUI Excel export reopened with all 3 samples")
+            app.show_page_stats()
+            wait_for(root, lambda: bool(app.stats_tree.get_children()), errors)
+            dashboard = gui_main.stats_presenter.build_stats_dashboard(app._load_stats_candidates())
+            assert all(app.stats_summary_vars[key].get() == str(value) for key, value in dashboard["summary"].items())
+            assert len(app.stats_tree.get_children()) == len(dashboard["rows"])
+            assert app._stats_tree_fingerprint is not None
+            print("PASS first stats page renders current dashboard and cache")
             app.on_closing()
             root = tk.Tk()
             root.report_callback_exception = lambda kind, value, trace: errors.append(str(value))
@@ -202,6 +214,7 @@ def main():
                 default = location_root / "default"
                 target = location_root / "destination"
                 target.mkdir()
+                long_target = location_root / ("destination_" + "long_path_" * 9) / ("nested_" * 8)
                 with (
                     patch.object(paths, "_frozen_desktop", return_value=True),
                     patch.object(paths, "get_default_data_dir", return_value=default),
@@ -217,10 +230,33 @@ def main():
                     with patch.object(gui_main, "_open_containing_folder") as open_folder:
                         buttons["打开数据目录"].invoke()
                     open_folder.assert_called_once_with(str(sandbox / "job_config.json"))
-                    with patch.object(gui_main.filedialog, "askdirectory", return_value=str(target)), \
-                            patch.object(gui_main.messagebox, "ask_confirmation", return_value=False):
+                    # Show the real confirmation and inspect its wrapped/scrollable
+                    # detail before invoking Cancel, so no path can be silently lost.
+                    inspected = []
+                    def inspect_confirmation():
+                        windows = [w for w in root.winfo_children()
+                                   if isinstance(w, tk.Toplevel) and w.title() == "更改数据目录"]
+                        if not windows:
+                            root.after(20, inspect_confirmation)
+                            return
+                        window = windows[0]
+                        try:
+                            detail_texts = [w for w in descendants(window) if isinstance(w, tk.Text)]
+                            assert len(detail_texts) == 1
+                            detail_widget = detail_texts[0]
+                            assert str(sandbox) in detail_widget.get("1.0", "end")
+                            assert str(long_target) in detail_widget.get("1.0", "end")
+                            assert detail_widget.cget("wrap") == "word"
+                            inspected.append(True)
+                        finally:
+                            next(w for w in descendants(window)
+                                 if w.winfo_class() == "TButton" and str(w.cget("text")) == "取消").invoke()
+                    with patch.object(gui_main.filedialog, "askdirectory", return_value=str(long_target)):
+                        root.after(20, inspect_confirmation)
                         buttons["更改数据目录"].invoke()
+                    assert inspected == [True] and not errors, errors
                     assert "pending" not in paths._location_state()
+                    print("PASS long directory paths shown in real scrollable confirmation")
                     with patch.object(gui_main.filedialog, "askdirectory", return_value=str(target)), \
                             patch.object(gui_main.messagebox, "ask_confirmation", return_value=True), \
                             patch.object(gui_main.messagebox, "showinfo"):
@@ -229,14 +265,37 @@ def main():
                     assert not list(target.iterdir())
                     assert paths._location_state()["pending"] == str(target)
                     app.on_closing()
+                    from resume_store import resolve_managed_resume, audit_managed_resumes
+                    from data_recovery import ensure_runtime_data_schema
+                    candidate_path = sandbox / "candidates_all.json"
+                    historical = json.loads(candidate_path.read_text(encoding="utf-8"))
+                    evaluated = next(c for c in historical if c["name"] == "林样例")
+                    original = resolve_managed_resume(evaluated["resume_file"], base_dir=sandbox, require_exists=True)
+                    relative = original.relative_to(sandbox).as_posix()
+                    assert evaluated["match_score"] == 86
+                    evaluated["resume_file"] = str(original)  # v2.20 persisted this form.
+                    candidate_path.write_text(json.dumps(historical, ensure_ascii=False), encoding="utf-8")
                     before = paths._snapshot(paths._legacy_entries(sandbox), sandbox)
                     assert paths.initialize_runtime_data() == target
                     assert paths.get_base_dir() == target
-                    assert paths._snapshot(paths._legacy_entries(target), target) == before
+                    after = paths._snapshot(paths._legacy_entries(target), target)
+                    assert after.keys() == before.keys()
+                    assert all(after[key] == before[key] for key in before
+                               if not key.startswith("candidates_all") or not key.endswith((".json", ".bak")))
                     assert paths._snapshot(paths._legacy_entries(sandbox), sandbox) == before
                     assert paths.initialize_runtime_data() == target
-                    assert hashlib.sha256((target / "candidates_all.json").read_bytes()).digest() == hashlib.sha256((sandbox / "candidates_all.json").read_bytes()).digest()
-                    assert len(load_candidates_all(target / "candidates_all.json")) == 3
+                    ensure_runtime_data_schema(target)
+                    loaded = load_candidates_all(target / "candidates_all.json")
+                    assert len(loaded) == 3
+                    migrated = next(c for c in loaded if c["name"] == "林样例")
+                    assert migrated["resume_file"] == relative
+                    assert migrated["match_score"] == 86 and migrated["resume_eval_adjustment"] == 5
+                    reopened = resolve_managed_resume(migrated["resume_file"], base_dir=target, require_exists=True)
+                    assert reopened.read_bytes() == original.read_bytes()
+                    audit = audit_managed_resumes(loaded, base_dir=target)
+                    assert audit.valid_reference_count == 3 and audit.orphan_file_count == 0
+                    assert paths._snapshot(paths._legacy_entries(sandbox), sandbox) == before
+                    print("PASS historical evaluated resume reopened at migrated root; 86 and AI adjustment retained")
                     assert not errors, errors
                     print("PASS settings open/cancel/change directory; verified restart migration keeps source and three records")
 

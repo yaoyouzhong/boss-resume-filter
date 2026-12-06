@@ -161,6 +161,60 @@ def _snapshot(entries: list[Path], root: Path) -> dict[str, str]:
     return result
 
 
+def _migration_snapshot(source: Path, snapshot: dict[str, str]) -> tuple[dict[str, str], dict[str, bytes]]:
+    """Derive verified target bytes for historical managed absolute references.
+
+    Only app-owned candidate JSON is transformed. Each replacement references a
+    regular file already proven present in the copied source tree. Never search
+    outside that tree or guess a file's identity from its basename.
+    """
+    expected = dict(snapshot)
+    rewrites: dict[str, bytes] = {}
+    managed = source / "resumes"
+    for name, digest in snapshot.items():
+        if "/" in name or digest == "directory" or not (
+            name in {"candidates_all.json", "candidates_all.json.bak"}
+            or (name.startswith("candidates_all.backup") and name.endswith(".json"))
+        ):
+            continue
+        raw = (source / name).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise RuntimeError("迁移期间原候选人数据发生变化")
+        try:
+            records = json.loads(raw)
+        except (ValueError, UnicodeError):
+            # Preserve a damaged historical snapshot verbatim for normal recovery.
+            continue
+        if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+            continue
+        changed = False
+        for row in records:
+            reference = row.get("resume_file")
+            if not isinstance(reference, str) or not reference:
+                continue
+            path = Path(reference)
+            if not path.is_absolute():
+                continue
+            try:
+                local = path.relative_to(managed)
+            except ValueError:
+                continue
+            if not local.parts or ".." in local.parts:
+                continue
+            # The source snapshot rejects symlinks/junctions and nonregular files.
+            # Require the exact relative file in that verified tree.
+            relative = (Path("resumes") / local).as_posix()
+            if snapshot.get(relative, "directory") == "directory":
+                continue
+            row["resume_file"] = relative
+            changed = True
+        if changed:
+            content = (json.dumps(records, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            rewrites[name] = content
+            expected[name] = hashlib.sha256(content).hexdigest()
+    return expected, rewrites
+
+
 def _check_target(source: Path, target: Path, *, legacy: bool = False) -> None:
     if (source == target or (not legacy and source in target.parents) or target in source.parents
             or any(part.lower().endswith(".app") for part in target.parts)):
@@ -179,13 +233,16 @@ def _migrate_directory(source: Path, target: Path, *, request_id: str = "", lega
     entries = _legacy_entries(source)
     if not entries:
         raise ValueError("原数据目录没有可识别的应用数据，不进行迁移")
+    original = _snapshot(entries, source)
+    expected, rewrites = _migration_snapshot(source, original)
     record = target / _MIGRATION_RECORD
     if request_id and record.is_file():
         previous = json.loads(record.read_text(encoding="utf-8"))
         if previous == {"source": str(source), "request_id": request_id}:
             # A previous copy completed but the location preference was not written.
             # Do not activate a stale or edited copy.
-            if _snapshot(entries, source) == _snapshot(_legacy_entries(target), target):
+            if (original == _snapshot(_legacy_entries(source), source)
+                    and expected == _snapshot(_legacy_entries(target), target)):
                 return
             raise RuntimeError("此前复制的数据与原目录不一致，不会启用该副本")
     _check_target(source, target, legacy=legacy)
@@ -196,10 +253,22 @@ def _migrate_directory(source: Path, target: Path, *, request_id: str = "", lega
     try:
         for entry in entries:
             _copy_verified(entry, stage / entry.name)
-        if (_snapshot(_legacy_entries(source), source) != _snapshot(_legacy_entries(stage), stage)
+        if (_snapshot(_legacy_entries(source), source) != original
+                or _snapshot(_legacy_entries(stage), stage) != original
                 or (source / ".data_transaction.json").exists()
                 or (source / ".data_transaction.lock").exists()):
             raise RuntimeError("迁移期间原数据发生变化，请退出旧应用后重试")
+        for name, content in rewrites.items():
+            # Only the unpublished stage is changed, never the source files.
+            with (stage / name).open("wb") as file:
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+        if rewrites and (_snapshot(_legacy_entries(stage), stage) != expected
+                         or _snapshot(_legacy_entries(source), source) != original
+                         or (source / ".data_transaction.json").exists()
+                         or (source / ".data_transaction.lock").exists()):
+            raise RuntimeError("迁移后的历史简历引用校验失败，原目录保持不变")
         _write_json(stage / _MIGRATION_RECORD, {"source": str(source), "request_id": request_id})
         # Never merge or replace a nonempty destination, even if another process
         # created it during the copy. The source remains a rollback snapshot.

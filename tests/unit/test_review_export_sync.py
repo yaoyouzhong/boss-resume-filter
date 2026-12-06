@@ -93,3 +93,43 @@ def test_result_refresh_updates_open_review_from_full_persisted_snapshot():
         assert app._candidate_review_candidates[1]["match_score"] == 49
         assert app._candidate_review_index == 1
         app._render_candidate_review_workbench.assert_called_once()
+
+
+def test_stats_refresh_skips_uninitialized_page_without_marking_cache():
+    app = gui_main.BossFilterGUI.__new__(gui_main.BossFilterGUI)
+    app.stats_page = None
+    app._stats_tree_fingerprint = None
+    app._load_stats_candidates = Mock()
+    app.append_log = Mock()
+    app.refresh_stats()
+    app._load_stats_candidates.assert_not_called()
+    app.append_log.assert_not_called()
+    assert app._stats_tree_fingerprint is None
+
+
+def test_stats_refresh_only_caches_successful_render_and_retries():
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "candidates.json"
+        path.write_text("[]", encoding="utf-8")
+        app = gui_main.BossFilterGUI.__new__(gui_main.BossFilterGUI)
+        app.stats_page = Mock()
+        app.stats_tree = Mock()
+        app.stats_tree.winfo_exists.return_value = True
+        app.stats_tree.get_children.return_value = []
+        app.stats_summary_vars = {key: Mock() for key in ("total", "strong", "recommended", "greeted")}
+        app._stats_tree_fingerprint = None
+        app._load_stats_candidates = Mock(return_value=[{"name": "合成", "match_score": 81, "job_name": "岗位"}])
+        app.append_log = Mock()
+        app.colors = {}
+        app.stats_tree.insert.side_effect = [RuntimeError("synthetic render failure"), None]
+        with patch.object(gui_main, "CANDIDATES_PATH", path):
+            app.refresh_stats()
+            assert app._stats_tree_fingerprint is None
+            app.append_log.assert_called_once()
+            assert "synthetic render failure" in str(app.append_log.call_args)
+            app.refresh_stats()
+            assert app._stats_tree_fingerprint is not None
+            app.stats_summary_vars["total"].set.assert_called_with("1")
+            app.refresh_stats()
+            assert app._load_stats_candidates.call_count == 2
+            assert app.stats_tree.insert.call_count == 2
