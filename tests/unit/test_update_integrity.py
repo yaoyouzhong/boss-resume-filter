@@ -1761,7 +1761,7 @@ def test_sync_gitee_from_github_transfers_both_macos_assets():
             "token": "token",
             "owner": "owner",
             "repo": "repo",
-            "tag": "v9.9.9",
+            "tag": "v2.36",
             "api_base": "https://gitee.example/api",
             "release_id": 1,
             "existing": {},
@@ -1805,7 +1805,7 @@ def test_sync_gitee_from_github_transfers_both_macos_assets():
 
             with _with_build_context(tmp_path, dist_dir, is_win=True, is_mac=False):
                 downloads_cn = build._sync_gitee_from_github(
-                    "9.9.9", "title", "notes", need_wait=False, release_cache=release_cache
+                    "2.36", "title", "notes", need_wait=False, release_cache=release_cache
                 )
         finally:
             build._gitee_fetch_assets = original_fetch_assets

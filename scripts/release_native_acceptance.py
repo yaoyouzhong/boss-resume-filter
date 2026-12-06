@@ -37,10 +37,10 @@ def template(version, release_sha, source_tree, assets):
             name: {
                 "status": "pending",
                 "runtime": {key: build_runtime.read_lock()[name][key] for key in ("python", "tcl", "tk", "pyinstaller", "machine")},
-                "verified_assets": {asset: assets[asset] for asset in build_runtime.ASSETS[name]},
+                "verified_assets": {asset: assets[asset] for asset in build_runtime.assets_for_version(version)[name]},
                 "evidence": "",
             }
-            for name in build_runtime.ASSETS
+            for name in build_runtime.PLATFORMS
         },
     }
 
@@ -57,12 +57,12 @@ def verify_receipt(path, version, release_sha, source_tree, assets):
     ):
         if receipt.get(key) != expected:
             raise ValueError(f"原生验收凭证 {key} 与暂存正式包不一致")
-    if not isinstance(receipt.get("platforms"), dict) or set(receipt["platforms"]) != set(build_runtime.ASSETS):
+    if not isinstance(receipt.get("platforms"), dict) or set(receipt["platforms"]) != set(build_runtime.PLATFORMS):
         raise ValueError("必须提交 Windows 和 macOS 双端验收")
     for name, record in receipt["platforms"].items():
         if not isinstance(record, dict) or record.get("status") != "pass" or not str(record.get("evidence") or "").strip():
             raise ValueError(f"{name} 尚未通过原生验收")
         build_runtime.verify_runtime(name, record.get("runtime", {}))
-        if record.get("verified_assets") != {asset: assets[asset] for asset in build_runtime.ASSETS[name]}:
+        if record.get("verified_assets") != {asset: assets[asset] for asset in build_runtime.assets_for_version(version)[name]}:
             raise ValueError(f"{name} 实测附件身份不一致")
     return receipt

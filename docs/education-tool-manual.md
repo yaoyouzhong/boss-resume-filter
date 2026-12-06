@@ -28,16 +28,18 @@
 
 | 项目 | 要求 |
 |---|---|
-| 操作系统 | Windows 10 / 11（64 位） |
+| 操作系统 | Windows 10 / 11（64 位）或 macOS（Apple Silicon arm64） |
 | 浏览器 | Google Chrome |
 | 网络 | 能访问所配置的大模型接口和学信网 |
-| 本地权限 | 当前用户可使用 Windows 凭据管理器并写入 `%LOCALAPPDATA%` |
+| 本地权限 | 当前用户可使用 Windows 凭据管理器或 macOS 钥匙串，并写入自己的应用数据目录 |
 
 ### 2.1 安装与启动
 
 普通用户下载 [EducationCertificateTool.exe](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/EducationCertificateTool.exe) 后双击启动，无需安装 Python 或 Anaconda。GitHub 下载较慢时，可从 [Gitee Release](https://gitee.com/yaoyouzhong/boss-resume-filter/releases) 下载同名文件。
 
-请放入当前用户可写的独立文件夹。使用 API 服务时直接配置模型；选择 Codex 本机订阅时，先按[官方安装说明](https://learn.chatgpt.com/docs/codex/cli)安装 CLI 并由本人完成 ChatGPT 登录，安装后重新打开本工具。
+Mac 用户下载 [EducationCertificateTool.dmg](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/EducationCertificateTool.dmg)，将应用拖入 Applications。首版仅支持 Apple Silicon；当前 ad hoc 签名未公证，不宣称通过 Gatekeeper。两端均使用手动下载更新。
+
+Windows EXE 请放入当前用户可写的独立文件夹。使用 API 服务时直接配置模型；选择 Codex 本机订阅时，先按[官方安装说明](https://learn.chatgpt.com/docs/codex/cli)安装 CLI 并由本人完成 ChatGPT 登录，安装后重新打开本工具。
 
 源码开发或调试时，也可以在项目依赖安装完成后运行：
 
@@ -77,9 +79,10 @@ python education_tool.py
   `%LOCALAPPDATA%\EducationCertificateTool\config.json`
 - 截图目录等界面偏好：
   `%LOCALAPPDATA%\EducationCertificateTool\preferences.json`
-- API Key：Windows 凭据管理器，服务名为 `education-certificate-tool`
+- Mac 配置和偏好分别为 `~/Library/Application Support/EducationCertificateTool/config.json` 和 `preferences.json`。
+- API Key：Windows 凭据管理器或 macOS 钥匙串，服务名为 `education-certificate-tool`
 
-API Key 按服务商和 Base URL 分开保存，不写入 JSON、证书文件、日志或 EXE。换电脑后需要重新输入 API Key。
+API Key 按服务商和 Base URL 分开保存，不写入 JSON、证书文件、日志或安装包。Windows 升级保留原数据目录；Mac 为首次提供正式安装包，不自动导入 BOSS 或源码模式的本地配置。换电脑后需要重新配置模型和 API Key。
 
 ## 4. 导入和识别证书
 

@@ -174,7 +174,9 @@ jobs:
       - name: Build and verify macOS packages
         env:
           RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
-        run: python build.py --ci --release --strict-changelog --prepared-sha "$RELEASE_SHA"
+        run: |
+          python build.py --ci --release --strict-changelog --prepared-sha "$RELEASE_SHA"
+          python build_education_tool.py --ci
 
       - name: Record actual macOS runtime and package SHA256
         run: python scripts/build_runtime.py manifest --platform macos
@@ -186,6 +188,8 @@ jobs:
           path: |
             dist/BOSS_ResumeFilter_mac.zip
             dist/BOSS_ResumeFilter.dmg
+            dist/EducationCertificateTool_mac.zip
+            dist/EducationCertificateTool.dmg
             dist/runtime-macos.json
           if-no-files-found: error
           retention-days: 30

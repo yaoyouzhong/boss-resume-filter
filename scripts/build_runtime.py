@@ -18,10 +18,16 @@ if str(ROOT) not in sys.path:
 from subprocess_utils import hidden_subprocess  # noqa: E402
 subprocess = hidden_subprocess(subprocess)
 LOCK_PATH = ROOT / "build-runtime-lock.json"
-ASSETS = {
-    "windows": ("BOSS_ResumeFilter.exe", "EducationCertificateTool.exe"),
-    "macos": ("BOSS_ResumeFilter_mac.zip", "BOSS_ResumeFilter.dmg"),
-}
+PLATFORMS = ("windows", "macos")
+
+def assets_for_version(version):
+    from build import _release_platform_asset_names
+    return {name: _release_platform_asset_names(version, name) for name in PLATFORMS}
+
+
+def current_version():
+    from build import _read_version
+    return _read_version()
 
 
 def read_lock():
@@ -102,11 +108,11 @@ def _package_scripts(path):
     }
 
 
-def manifest(platform_name, dist_dir):
+def manifest(platform_name, dist_dir, version=None):
     actual = runtime_record()
     verify_runtime(platform_name, actual)
     files = {}
-    for name in ASSETS[platform_name]:
+    for name in assets_for_version(version or current_version())[platform_name]:
         path = dist_dir / name
         if path.suffix in (".zip", ".exe"):
             for key, value in _package_scripts(path).items():
@@ -125,7 +131,7 @@ def manifest(platform_name, dist_dir):
 
 
 
-def verify_staged_manifests(dist_dir, source_sha, source_tree, platforms):
+def verify_staged_manifests(dist_dir, source_sha, source_tree, platforms, version=None):
     """Prove downloaded artifacts match their verified build manifests and tree."""
     for name in platforms:
         data = json.loads((dist_dir / f"runtime-{name}.json").read_text(encoding="utf-8"))
@@ -135,7 +141,7 @@ def verify_staged_manifests(dist_dir, source_sha, source_tree, platforms):
             raise ValueError(f"Build source identity differs: {name}")
         verify_runtime(name, data.get("runtime", {}))
         expected = {}
-        for asset in ASSETS[name]:
+        for asset in assets_for_version(version or current_version())[name]:
             path = dist_dir / asset
             expected[asset] = {"size": path.stat().st_size, "sha256": sha256(path)}
         if data.get("assets") != expected:
@@ -146,9 +152,9 @@ def verify_staged_manifests(dist_dir, source_sha, source_tree, platforms):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("verify", "manifest", "verify-staged"))
-    parser.add_argument("--platform", choices=ASSETS)
+    parser.add_argument("--platform", choices=PLATFORMS)
     parser.add_argument("--source-sha")
-    parser.add_argument("--platforms", nargs="+", choices=ASSETS)
+    parser.add_argument("--platforms", nargs="+", choices=PLATFORMS)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     if args.action == "verify-staged":

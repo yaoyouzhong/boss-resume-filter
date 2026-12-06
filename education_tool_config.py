@@ -31,12 +31,20 @@ EDUCATION_TOOL_API_CONFIG = {
 }
 
 
-def get_education_tool_data_dir() -> Path:
-    """Return a writable standalone data directory without touching BOSS data."""
-    if getattr(sys, "frozen", False):
+def get_education_tool_default_data_dir() -> Path:
+    """Use the standalone product's own per-user directory on both platforms."""
+    if sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
         local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
         root = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
-        return root / EDUCATION_TOOL_APP_DIR
+    return root / EDUCATION_TOOL_APP_DIR
+
+
+def get_education_tool_data_dir() -> Path:
+    """Keep existing source config names and installed Windows configuration."""
+    if getattr(sys, "frozen", False):
+        return get_education_tool_default_data_dir()
     return Path(__file__).resolve().parent
 
 

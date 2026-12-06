@@ -35,6 +35,7 @@ def test_default_config_has_no_credential_and_keeps_supported_vision_model():
 def test_frozen_config_uses_local_app_data():
     with (
         patch.object(sys, "frozen", True, create=True),
+        patch.object(sys, "platform", "win32"),
         patch.dict("os.environ", {"LOCALAPPDATA": r"C:\Users\tester\AppData\Local"}),
     ):
         path = get_education_tool_config_path()
@@ -195,7 +196,8 @@ def test_standalone_build_contains_no_embedded_secret_pipeline():
     assert '"--debug-console"' in source
     assert '"--ci"' in source
     assert 'os.environ.get("GITHUB_ACTIONS") != "true"' in source
-    assert 'os.environ.get("RUNNER_OS") != "Windows"' in source
+    assert 'os.environ.get("RUNNER_OS") == "Windows"' in source
+    assert 'os.environ.get("RUNNER_OS") == "macOS"' in source
     assert '[str(artifact_path), "--smoke-test"]' in source
     assert Path(
         "pyinstaller-hooks/pre_find_module_path/hook-tkinter.py"
@@ -229,7 +231,7 @@ def test_standalone_entry_injects_lightweight_pdf_extractor():
     assert "text_extractor=extract_pdf_text_lightweight" in source
 
 
-def test_standalone_ci_build_mode_is_limited_to_windows_github_actions():
+def test_standalone_ci_build_mode_is_limited_to_matching_github_actions_platform():
     with (
         patch.dict(
             build_education_tool.os.environ,
@@ -237,6 +239,7 @@ def test_standalone_ci_build_mode_is_limited_to_windows_github_actions():
             clear=True,
         ),
         patch.object(build_education_tool.os, "name", "nt"),
+        patch.object(build_education_tool.sys, "platform", "win32"),
         patch.object(build_education_tool.sys, "executable", r"C:\hosted\python.exe"),
     ):
         assert build_education_tool._resolve_build_python(True) == Path(
@@ -255,8 +258,8 @@ def test_standalone_ci_build_mode_is_limited_to_windows_github_actions():
 def test_standalone_entry_injects_config_and_credential_backends():
     source = Path("education_tool.py").read_text(encoding="utf-8")
     assert "education_api_config_path=config_path" in source
-    assert "education_api_key_getter=get_education_api_key" in source
-    assert "education_api_key_saver=save_education_api_key" in source
+    assert "education_api_key_getter=(lambda *_args: None) if smoke_test else get_education_api_key" in source
+    assert "education_api_key_saver=(lambda *_args: False) if smoke_test else save_education_api_key" in source
     assert "start_with_settings=not config_path.is_file()" in source
     assert '_smoke_test = "--smoke-test" in sys.argv[1:]' in source
     assert "root.tk.dooneevent" in source
@@ -284,3 +287,79 @@ def test_standalone_smoke_test_rejects_a_collapsed_first_page():
         assert "page=1x1" in str(error)
     else:
         raise AssertionError("collapsed standalone page must fail the smoke test")
+
+
+def test_mac_frozen_config_and_shared_runtime_paths_are_isolated():
+    import paths
+    from education_tool_config import get_education_tool_preferences_path
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.object(sys, "frozen", True, create=True),
+        patch.object(sys, "platform", "darwin"),
+        patch.object(Path, "home", return_value=Path(directory)),
+        patch.object(sys, "executable", "/Applications/EducationCertificateTool.app/Contents/MacOS/EducationCertificateTool"),
+        patch.dict("os.environ", {"LOCALAPPDATA": "/must-not-use-windows-root"}),
+    ):
+        root = Path(directory) / "Library" / "Application Support"
+        target = root / "EducationCertificateTool"
+        # Existing BOSS data must never be read, migrated or overwritten.
+        boss = root / "BOSS_ResumeFilter"
+        boss.mkdir(parents=True)
+        marker = boss / "candidates_all.json"
+        marker.write_bytes(b"synthetic BOSS data")
+        with patch.object(paths, "_location_state", side_effect=AssertionError("BOSS location read")):
+            assert paths.initialize_runtime_data() == target.resolve()
+            assert paths.get_base_dir() == target.resolve()
+        assert get_education_tool_config_path() == target / "config.json"
+        assert get_education_tool_preferences_path() == target / "preferences.json"
+        assert marker.read_bytes() == b"synthetic BOSS data"
+        assert not (target / "candidates_all.json").exists()
+
+
+def test_windows_upgrade_keeps_existing_education_config_and_preferences():
+    import paths
+    from education_tool_config import get_education_tool_preferences_path
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.object(sys, "frozen", True, create=True),
+        patch.object(sys, "platform", "win32"),
+        patch.object(sys, "executable", str(Path(directory) / "EducationCertificateTool.exe")),
+        patch.dict("os.environ", {"LOCALAPPDATA": directory}),
+    ):
+        root = Path(directory) / "EducationCertificateTool"
+        root.mkdir()
+        config = root / "config.json"
+        config.write_bytes(b'{"model":"synthetic"}')
+        preferences = root / "preferences.json"
+        preferences.write_bytes(b'{"test":true}')
+        assert paths.initialize_runtime_data() == root.resolve()
+        assert get_education_tool_config_path() == config
+        assert get_education_tool_preferences_path() == preferences
+        assert config.read_bytes() == b'{"model":"synthetic"}'
+        assert preferences.read_bytes() == b'{"test":true}'
+
+
+def test_mac_ci_and_bundle_args_keep_standalone_identity_and_keychain():
+    from PIL import Image
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.object(sys, "platform", "darwin"),
+        patch.dict("os.environ", {"GITHUB_ACTIONS": "true", "RUNNER_OS": "macOS"}, clear=True),
+        patch.object(build_education_tool, "BASE_DIR", Path(directory)),
+    ):
+        with Image.new("RGBA", (64, 64), "blue") as image:
+            image.save(Path(directory) / "education_tool.ico")
+        assert build_education_tool._resolve_build_python(True) == Path(sys.executable)
+        args = build_education_tool._platform_pack_args(False)
+        assert "--onedir" in args and "--windowed" in args and "arm64" in args
+        assert "com.boss.education-certificate-tool" in args
+        assert "keyring.backends.macOS" in args
+        assert "win32ctypes.pywin32.win32cred" not in args
+        assert Path(args[args.index("--icon") + 1]).is_file()
+        with patch.dict("os.environ", {"RUNNER_OS": "Windows"}):
+            try:
+                build_education_tool._resolve_build_python(True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("mismatched runner must be rejected")

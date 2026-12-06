@@ -9,7 +9,7 @@ boss-resume-filter/
 ├── .github/              # GitHub 工作流、品牌资产、Issue/PR 模板和仓库社区配置
 ├── diagram/              # README 使用的可缩放数据流和架构图；每个主题单独子目录
 ├── docs/                 # GitHub Pages 产品首页、图文手册、演示截图和办公交付材料
-├── gui_main.py            # 图形界面主程序（v2.36）
+├── gui_main.py            # 图形界面主程序（v2.37）
 ├── bossmaster.py          # BOSS 扫描、筛选、联系和导出主程序
 ├── education_tool*.py     # 独立学历核验工具入口、配置与安全
 ├── *_controller.py        # 领域动作编排；不持有 Tk 控件
@@ -401,7 +401,7 @@ Codex（本机订阅）、通义千问 (Qwen)、DeepSeek、月之暗面 (Kimi)�
 - **Windows**：下载 EXE → 校验 SHA256 → `update.bat` 替换重启；脚本须清理 `_PYI_*` 环境变量 + `PYINSTALLER_RESET_ENVIRONMENT=1` 防 DLL 缺失
 - **macOS**：.app 运行→下载 ZIP 替换重启；源码→`git pull`
 - `latest.json` 的 `assets` 记录产物 `size`/`sha256` 供校验
-- **Gitee Release 上传**：Actions 只暂存 GitHub Draft 和双平台产物；v2.32 起 Windows 产物同时包含 `BOSS_ResumeFilter.exe` 和 `EducationCertificateTool.exe`。本机 `release_dispatch.py` 核对 GitHub 附件 size/SHA256 元数据后立即公开 GitHub 主源，再删除其他历史版本的 Gitee 附件（保留 Release 页面和 tag），并按 BOSS EXE→学历核验 EXE→ZIP→DMG 下载、校验和串行镜像本次版本。清理或任一附件失败立即中止，重跑时复用阶段凭证、已验证附件和成功 Actions 构建
+- **Gitee Release 上传**：Actions 只暂存 GitHub Draft 和双平台产物；v2.32 起 Windows 产物同时包含 `BOSS_ResumeFilter.exe` 和 `EducationCertificateTool.exe`；v2.37 起 Mac arm64 产物同时包含两款应用各自的 ZIP 和 DMG。旧版本产物契约保持不变。本机 `release_dispatch.py` 核对 GitHub 附件 size/SHA256 元数据后立即公开 GitHub 主源，再删除其他历史版本的 Gitee 附件（保留 Release 页面和 tag），并按版本产物清单 下载、校验和串行镜像本次版本。清理或任一附件失败立即中止，重跑时复用阶段凭证、已验证附件和成功 Actions 构建
 - **Gitee 完整性校验**：发布主流程只校验附件齐全和 size 与 GitHub 一致，不回下载大文件；需要逐文件 SHA256 时手动运行 `python build.py --verify-gitee-integrity X.Y.Z`
 - **Gitee Token**：只从本机环境变量读取 `GITEE_TOKEN`（需 projects 权限）；Actions 不保存、不读取该 Token，也禁止上传 Gitee 大文件
 - **发布验收复用**：GitHub/Gitee/`latest.json` 的完整远端验收每轮正式发布只执行一次并保存验收凭证；后续收尾只核对凭证对应的远端提交，不得立即重复整套公开验收
