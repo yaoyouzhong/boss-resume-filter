@@ -946,9 +946,6 @@ def build_run_page_steps(
     log_scroll.pack(side="right", fill="y")
     host.log_text.config(yscrollcommand=log_scroll.set)
 
-    host.log_text.bind('<Enter>', lambda e: setattr(host, '_over_text_widget', True))
-    host.log_text.bind('<Leave>', lambda e: setattr(host, '_over_text_widget', False))
-
     # 日志工具栏 — 放在卡片内容区底部
     log_toolbar = ttk.Frame(log_card, style='TFrame')
     log_toolbar.pack(fill="x", pady=(int(8 * host.dpi_scale * host.zoom_factor), 0))

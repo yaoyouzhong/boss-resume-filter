@@ -15,6 +15,7 @@ needed for an idempotent resume.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -31,6 +32,7 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
 
 import build  # noqa: E402
 import release_ci  # noqa: E402
+import release_native_acceptance  # noqa: E402
 import release_content_review  # noqa: E402
 import release_prepare  # noqa: E402
 import release_retry  # noqa: E402
@@ -273,10 +275,29 @@ def _print_plan(plan: dict[str, Any]) -> None:
         print(f"  Actions: 已有运行中的任务 {active.get('url', '')}")
 
 
+def verify_candidate_run(run_id: int, version: str, candidate_sha: str) -> None:
+    if not isinstance(run_id, int) or run_id <= 0:
+        _fail("必须提供有效的原生候选构建 run ID")
+    run = _run_github_json_query(
+        ["gh", "run", "view", str(run_id), "--json", "headSha,event,conclusion,displayTitle,workflowName"],
+        "读取原生候选构建状态",
+    )
+    expected = {
+        "headSha": candidate_sha,
+        "event": "workflow_dispatch",
+        "conclusion": "success",
+        "displayTitle": f"Candidate v{version}",
+        "workflowName": "Build & Stage GitHub Release",
+    }
+    if not isinstance(run, dict) or any(run.get(k) != value for k, value in expected.items()):
+        _fail("原生候选构建未成功或并非当前审核提交")
+
+
 def _dispatch_workflow(
     version: str,
     authorization: str,
     approved_content_sha: str,
+    candidate_run_id: int | None = None,
 ) -> None:
     release_sha = _git_text("rev-parse", "origin/master")
     previous_ids = {
@@ -291,6 +312,8 @@ def _dispatch_workflow(
         "-f", f"content_sha={approved_content_sha}",
         "-f", "dry_run=false",
     ]
+    if candidate_run_id is not None:
+        args.extend(["-f", f"candidate_run_id={candidate_run_id}"])
     last_result: subprocess.CompletedProcess[str] | None = None
     for attempt in range(len(release_retry.RETRY_DELAYS) + 1):
         last_result = _run(args, check=False, capture_output=True)
@@ -492,6 +515,8 @@ def dispatch_release(
     timeout: int = DEFAULT_RELEASE_TIMEOUT,
     poll_interval: int = DEFAULT_POLL_INTERVAL,
     stall_timeout: int = DEFAULT_ACTION_STALL_TIMEOUT,
+    acceptance_file: Path | None = None,
+    candidate_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Preview, dispatch, monitor, and verify one formal release."""
     version = release_prepare.normalize_version(version)
@@ -520,6 +545,12 @@ def dispatch_release(
             verification=plan["verification"],
         )
 
+    needs_acceptance = release_native_acceptance.required(version)
+    if needs_acceptance and acceptance_file is not None and not plan["staged"]:
+        _fail("原生验收凭证只能用于已暂存的正式包；不得重新构建代替验收")
+    if needs_acceptance and not plan["staged"] and not _active_run(plan["runs"]) and not candidate_run_id:
+        _fail("必须提供已完成的原生候选构建 run ID，禁止重复构建")
+
     # Fail before spending hosted build minutes when the local mirror cannot
     # possibly complete. This check is read-only and never prints the token.
     release_ci.require_local_gitee_access()
@@ -541,7 +572,8 @@ def dispatch_release(
                 for item in _list_release_runs()
             }
             print("\n>>> 触发 Build & Stage GitHub Release")
-            _dispatch_workflow(version, authorization, approved_content_sha)
+            candidate_kwargs = {"candidate_run_id": candidate_run_id} if candidate_run_id else {}
+            _dispatch_workflow(version, authorization, approved_content_sha, **candidate_kwargs)
             run = _discover_new_run(version, plan["release_sha"], previous_ids)
             print(f"  [OK] 已定位 Actions run：{run.get('url', '')}")
     else:
@@ -569,9 +601,42 @@ def dispatch_release(
             raise
         release_ci.record_actions_run(version, plan["release_sha"], completed)
 
+    if needs_acceptance and acceptance_file is None:
+        assets = build._verify_github_release_assets_complete(plan["tag"])
+        if assets is None:
+            _fail("暂存附件不完整，不能进入原生验收")
+        try:
+            identities = release_native_acceptance.asset_identity(
+                assets, release_ci._release_artifacts(version), build._asset_digest_sha256
+            )
+            pending = release_native_acceptance.template(
+                version, plan["release_sha"],
+                _git_text("rev-parse", f"{plan['release_sha']}^{{tree}}"), identities,
+            )
+            pending["candidate_run_id"] = candidate_run_id
+            pending["stage_run_id"] = (completed or run or {}).get("databaseId")
+        except (ValueError, TypeError, KeyError) as exc:
+            _fail(str(exc))
+        build.DIST_DIR.mkdir(parents=True, exist_ok=True)
+        template_path = build.DIST_DIR / f"native-acceptance-v{version}.json"
+        if template_path.exists():
+            existing = json.loads(template_path.read_text(encoding="utf-8"))
+            if any(existing.get(key) != pending[key] for key in ("version", "release_sha", "source_tree", "assets")):
+                _fail("已有验收模板对应不同附件；保留旧文件，禁止覆盖")
+        else:
+            template_path.write_text(json.dumps(pending, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        release_ci._write_release_state(
+            version, plan["release_sha"], "native_acceptance", "pending",
+            details={"template": str(template_path), "assets": identities},
+        )
+        print(f"\n>>> 正式包已暂存，等待双端原生验收：{template_path}")
+        return {"mode": "awaiting_native_acceptance", "template": str(template_path),
+                "release_sha": plan["release_sha"], "actions_run": completed or run}
+
     print("\n>>> 本机校验并公开 GitHub 主源，随后镜像 Gitee")
+    kwargs = {"acceptance_file": acceptance_file} if needs_acceptance else {}
     verification = release_ci.finalize_release_local(
-        version, authorization, plan["release_sha"], approved_content_sha,
+        version, authorization, plan["release_sha"], approved_content_sha, **kwargs,
     )
     return _finish_success(
         version,
@@ -589,6 +654,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--approved-content-sha", default="",
         help="由预览步骤生成的内部发布内容凭证",
     )
+    parser.add_argument("--native-acceptance", type=Path, help="双端实际暂存包验收凭证")
+    parser.add_argument("--candidate-run-id", type=int, help="已完成的原生候选构建 run ID")
     parser.add_argument("--timeout", type=int, default=DEFAULT_RELEASE_TIMEOUT)
     parser.add_argument("--poll-interval", type=int, default=DEFAULT_POLL_INTERVAL)
     parser.add_argument(

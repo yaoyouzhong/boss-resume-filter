@@ -29,6 +29,7 @@ import pr_delivery  # noqa: E402
 import build  # noqa: E402
 import release_content_review  # noqa: E402
 import release_dispatch  # noqa: E402
+import release_native_acceptance  # noqa: E402
 import release_prepare  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
@@ -583,14 +584,19 @@ def _verify_candidate(
 def _dispatch_formal_release(
     version: str,
     approved_content_sha: str,
+    acceptance_file: Path | None = None,
+    candidate_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Run formal publication from the worktree that actually owns master."""
+    acceptance_kwargs = {"acceptance_file": acceptance_file.resolve()} if acceptance_file else {}
+    if candidate_run_id:
+        acceptance_kwargs["candidate_run_id"] = candidate_run_id
     if _git_text("branch", "--show-current") == "master":
         return release_dispatch.dispatch_release(
             version,
             execute=True,
             authorization=release_dispatch.expected_authorization(version),
-            approved_content_sha=approved_content_sha,
+            approved_content_sha=approved_content_sha, **acceptance_kwargs,
         )
     master_worktree = pr_delivery._worktree_for_branch("master")
     if master_worktree is None:
@@ -602,7 +608,7 @@ def _dispatch_formal_release(
             version,
             execute=True,
             authorization=release_dispatch.expected_authorization(version),
-            approved_content_sha=approved_content_sha,
+            approved_content_sha=approved_content_sha, **acceptance_kwargs,
         )
     script = master_worktree / "scripts" / "release_dispatch.py"
     result = subprocess.run(
@@ -613,6 +619,8 @@ def _dispatch_formal_release(
             "--execute",
             "--authorization", release_dispatch.expected_authorization(version),
             "--approved-content-sha", approved_content_sha,
+            *(["--native-acceptance", str(acceptance_file.resolve())] if acceptance_file else []),
+            *(["--candidate-run-id", str(candidate_run_id)] if candidate_run_id else []),
         ],
         cwd=master_worktree,
         check=False,
@@ -630,6 +638,10 @@ def _dispatch_formal_release(
             release_state = parsed
     except (OSError, json.JSONDecodeError):
         pass
+    if release_state.get("phase") == "native_acceptance" and release_state.get("status") == "pending":
+        return {"mode": "awaiting_native_acceptance", "path": str(master_worktree),
+                "template": str(master_worktree / "dist" / f"native-acceptance-v{version}.json"),
+                "release_sha": release_state.get("release_sha"), "actions_run": release_state.get("actions_run")}
     verification = (
         ((release_state.get("phases") or {}).get("public_verification") or {})
         .get("details")
@@ -650,6 +662,8 @@ def confirm_release(
     approved_content_sha: str,
     timeout: int = pr_delivery.DEFAULT_CHECK_TIMEOUT,
     poll_interval: int = pr_delivery.DEFAULT_POLL_INTERVAL,
+    acceptance_file: Path | None = None,
+    candidate_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Validate candidate approval, merge it, then publish to completion."""
     version = release_prepare.normalize_version(version)
@@ -663,8 +677,13 @@ def confirm_release(
     if state.get("phase") == "complete":
         _verify_completed_release_receipt(state)
         return state
+    if acceptance_file is not None and state.get("phase") != "awaiting_native_acceptance":
+        _fail("原生验收凭证只能在正式包暂存后提交")
     origin_fetched_after_merge = False
     if state.get("phase") == "awaiting_content_approval":
+        if release_native_acceptance.required(version):
+            release_dispatch.verify_candidate_run(candidate_run_id, version, state["candidate_sha"])
+            state["candidate_run_id"] = candidate_run_id
         pr = _verify_candidate(
             state, timeout=timeout, poll_interval=poll_interval,
         )
@@ -678,6 +697,8 @@ def confirm_release(
             _fail("Squash 合并后的文件树与已确认候选不一致，禁止正式发布")
         state.update({"phase": "merged_pending_sync", "merge_sha": merge_sha})
         _write_state(state)
+    if candidate_run_id is not None and state.get("candidate_run_id") != candidate_run_id and release_native_acceptance.required(version):
+        _fail("候选构建 run ID 与已冻结状态不一致")
     if state.get("phase") == "merged_pending_sync":
         pr_delivery.synchronize_merged_delivery(
             state["merge_sha"],
@@ -686,11 +707,21 @@ def confirm_release(
         state["phase"] = "merged_synced"
         _write_state(state)
 
-    if state.get("phase") in {"merged", "merged_synced"}:
+    if state.get("phase") == "awaiting_native_acceptance" and acceptance_file is None:
+        print(f"等待双端原生验收：{state.get('formal_release', {}).get('template', '')}")
+        return state
+    if state.get("phase") in {"merged", "merged_synced", "awaiting_native_acceptance"}:
         formal_review = release_content_review.review_release_content(
             version, state["merge_sha"],
         )
-        result = _dispatch_formal_release(version, formal_review["content_sha"])
+        dispatch_args = {"acceptance_file": acceptance_file} if acceptance_file else {}
+        if state.get("candidate_run_id"):
+            dispatch_args["candidate_run_id"] = state["candidate_run_id"]
+        result = _dispatch_formal_release(version, formal_review["content_sha"], **dispatch_args)
+        if result.get("mode") == "awaiting_native_acceptance":
+            state.update({"phase": "awaiting_native_acceptance", "formal_release": result})
+            _write_state(state)
+            return state
         state.update({
             "phase": "published_pending_cleanup",
             "formal_release": result,
@@ -719,6 +750,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--approved-content-sha", default="",
         help="候选预览生成并由调用方后台传入的内容凭证",
     )
+    parser.add_argument("--native-acceptance", type=Path, help="正式包双端原生验收凭证")
+    parser.add_argument("--candidate-run-id", type=int, help="当前审核提交的候选构建 run ID")
     parser.add_argument("--authorization", default="", help="精确授权文本")
     parser.add_argument("--timeout", type=int, default=pr_delivery.DEFAULT_CHECK_TIMEOUT)
     parser.add_argument("--poll-interval", type=int, default=pr_delivery.DEFAULT_POLL_INTERVAL)
@@ -734,6 +767,8 @@ def main() -> int:
                 args.version,
                 args.authorization,
                 approved_content_sha=args.approved_content_sha,
+                acceptance_file=args.native_acceptance,
+                candidate_run_id=args.candidate_run_id,
                 timeout=args.timeout,
                 poll_interval=args.poll_interval,
             )

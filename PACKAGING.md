@@ -310,11 +310,11 @@ pyinstaller --onefile --noconsole \
 
 #### Q3: 配置文件路径问题？
 
-确保 `job_config.json` 与 EXE 在同一目录：
+安装版首次运行后，检查用户数据目录（默认 `%LOCALAPPDATA%\BOSS_ResumeFilter`）中的 `job_config.json`：
 
 ```
-BOSS_ResumeFilter.exe
-job_config.json
+%LOCALAPPDATA%\BOSS_ResumeFilter\
+└── job_config.json
 ```
 
 #### Q4: 如何更新到新版本？
@@ -441,6 +441,7 @@ dist/
 - **分隔符差异**：`--add-data` 参数在 macOS 使用 `:` 分隔，Windows 使用 `;`（`build.py` 已自动处理）
 - **PyInstaller 模式**：macOS 使用 `--onedir --windowed`（生成 .app bundle），Windows 使用 `--onefile --noconsole --runtime-tmpdir %LOCALAPPDATA%`（规避企业电脑 `%TEMP%` 策略限制）
 - **DMG 图标布局**：`hdiutil create` 无法控制图标位置，Finder AppleScript 在 macOS 13+ 不稳定，使用 `dmgbuild` Python 库生成 DMG
+- **DMG 格式与验证**：官方构建使用 UDZO 压缩格式，生成非空文件后执行 `hdiutil verify`；任一步失败停止构建，不以诊断镜像替代候选包。
 
 ### 6. Gatekeeper 与签名
 
@@ -458,3 +459,14 @@ dist/
 ---
 
 **最后更新**: 2026-05-25
+
+## v2.36 起：固定运行时与一次构建、原包验收
+
+正式构建使用仓库 `build-runtime-lock.json`。Windows 固定 CPython 3.12.10 / Tcl、Tk 8.6.15 / PyInstaller 6.20.0；macOS arm64 固定 CPython 3.12.16 / Tcl、Tk 9.0.4 / PyInstaller 6.20.0。Mac 安装脚本从锁定的 python-build-standalone 发布资产下载并核验 SHA256，安装至独立目录；不调用 Homebrew 浮动安装、不改变系统 Python。Windows 保留已验收的运行时，后续升级必须独立复验。Tcl/Tk 9.0.5 和 9.1.0 已发布，尚未进入本次验收，不自动升级。
+
+- 候选构建：从冻结的 `codex/release-vX.Y` 运行 `release.yml` 的 `candidate_only=true`（版本一致，候选授权参数为 `准备原生验收 vX.Y`）。只产生 Actions 安装包附件，不产生公开 tag 或 Release。候选 run 的 source SHA、tree、实际核心运行时、依赖和四项产物 size/SHA256 随附 `runtime-windows.json` / `runtime-macos.json`。
+- 两端从同一次成功 run 下载原包，验证摘要，在隔离环境仅验受影响路径。测试人员记录实际包摘要、运行时与证据，不用未验收的本地重打包替代。
+- 在候选内容和原生结果明确经用户确认后，通过统一发布入口确认，传入 `--candidate-run-id`。正式暂存验证该 run 的 SHA 和候选 tree；Squash 后 tree 必须一致。下载同一 run 的附件，核对 manifest 与实际文件后暂存 Draft。**不再次构建**。
+- 暂存完成生成 `dist/native-acceptance-vX.Y.json`，状态为 pending。拷贝为独立验收凭证（不能将未实际测试项填为 pass），填入双端实际证据，核对全部附件身份，提交 `--native-acceptance <凭证路径>` 并再次明确确认。统一入口续跑则核对 Draft 中摘要与凭证一致后才公开；任意不一致或缺失都阻断公开、镜像和分支清理。
+
+若候选 run 过期、构建失败、tree 或摘要变化，保留证据并重新审核，禁止改用未验收的新构建或覆盖已公开附件。版本升级约束仅在正式构建门禁启用，普通源码开发允许其他兼容 Tcl/Tk 运行时。

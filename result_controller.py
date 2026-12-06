@@ -16,6 +16,7 @@ from constants import (
     SCORE_THRESHOLD_STRONG,
 )
 from job_identity import normalize_job_name
+from data_schema import canonical_candidate_identity
 
 
 Candidate = dict[str, Any]
@@ -91,6 +92,17 @@ class ResultController:
         """Load one snapshot and derive a complete view without touching Tk."""
         candidates = self._loader(path) if path.exists() else []
         return prepare_result_view(candidates, query)
+
+
+def refresh_review_candidates(
+    session: Iterable[Candidate], snapshot: Iterable[Candidate],
+) -> list[Candidate]:
+    """Refresh a review session by canonical identity, preserving its scope/order."""
+    persisted = {
+        canonical_candidate_identity(candidate): candidate
+        for candidate in snapshot if canonical_candidate_identity(candidate)[0]
+    }
+    return [persisted.get(canonical_candidate_identity(candidate), candidate) for candidate in session]
 
 
 def candidate_result_score(candidate: Mapping[str, Any]) -> int:

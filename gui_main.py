@@ -3,7 +3,7 @@ BOSS 简历筛选器 - 图形界面版本
 优化：浏览器状态检测 + 进度条 + 数据安全性 + UI 细节增强
 """
 
-__version__ = "2.35"
+__version__ = "2.36"
 
 
 from codex_adapter import has_model_credentials
@@ -89,6 +89,7 @@ from result_controller import (
     result_cache_key,
     result_sort_value,
     candidate_result_score,
+    refresh_review_candidates,
 )
 from gui_app_shell import PAGE_SPECS, TRAFFIC_LIGHT_BASE_SIZE, PageIndex
 import run_presenter
@@ -227,9 +228,12 @@ from ui_messagebox import messagebox
 # PyInstaller --onefile 模式下 __file__ 指向临时解压目录，需特殊处理
 from paths import (
     BASE_DIR,
+    DATA_DIRECTORY_WARNING,
     CONTACT_QUEUE_PATH,
     ensure_config_files,
     get_api_config_path,
+    data_directory_can_change,
+    schedule_data_directory_change,
 )
 
 subprocess = hidden_subprocess(subprocess)
@@ -829,12 +833,6 @@ def _show_main_window_centered(root, monitor_area=None):
     root.after(250, lambda: _place_main_window(root, monitor_area))
 
 
-# macOS Tk 9.0+ 触控板滚动修复标记：
-# Tk 9.0 的 Cocoa 后端不向 Canvas 派发触控板滚动事件（scrollWheel: 在 NSView 层被消费），
-# 需要通过 ObjC Runtime swizzle 拦截并转发。Windows (Tk 8.6) 不受影响。
-_NEED_COCOA_SCROLL_HOOK = sys.platform == 'darwin' and tk.TkVersion >= 9.0
-
-
 class BossFilterGUI:
     """BOSS 简历筛选器图形界面 - 优化版"""
 
@@ -1140,9 +1138,6 @@ class BossFilterGUI:
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
         self._setup_macos_reopen_handler()
 
-        # 标记鼠标是否在 Text 控件上（用于 Cocoa scroll hook 跳过页面滚动）
-        self._over_text_widget = False
-
         # 统一绑定滚轮事件 - 根据当前页面分发到对应的 Canvas
         self.root.bind_all("<MouseWheel>", self.scroll_support.on_mousewheel)
         # 普通 Frame/Label 不会主动获取焦点；全局点击用于收起结果页搜索框占位状态。
@@ -1152,9 +1147,8 @@ class BossFilterGUI:
             self.root.bind_all("<Button-4>", self.scroll_support.on_mousewheel)
             self.root.bind_all("<Button-5>", self.scroll_support.on_mousewheel)
 
-        # macOS Tk 9.0+: Cocoa 层拦截触控板滚动事件并转发给 Tk
-        if _NEED_COCOA_SCROLL_HOOK:
-            self.root.after(500, self.scroll_support.setup_cocoa_scroll_hook)
+        # Tk 9 支持触控板专用事件；通过 Tk 自己的事件循环处理。
+        self.scroll_support.bind_global_touchpad()
 
         # 全局快捷键（F5 / Ctrl+F / Delete / Ctrl+1~7）
         if not standalone_education:
@@ -1961,6 +1955,47 @@ class BossFilterGUI:
                 detail=str(exc),
                 parent=getattr(self, "root", None),
             )
+
+    def _runtime_data_directory(self) -> str:
+        return str(BASE_DIR)
+
+    def _can_change_data_directory(self) -> bool:
+        return data_directory_can_change()
+
+    def _open_runtime_data_directory(self) -> None:
+        self._open_export_location(str(BASE_DIR / "job_config.json"))
+
+    def _choose_runtime_data_directory(self) -> None:
+        if not data_directory_can_change():
+            return
+        if self._update_business_busy():
+            messagebox.showwarning("数据目录", "请先结束当前业务任务，再更改数据目录。", parent=self.root)
+            return
+        selected = filedialog.askdirectory(
+            title="选择新的空数据文件夹", initialdir=str(BASE_DIR.parent),
+            mustexist=True, parent=self.root,
+        )
+        if not selected:
+            return
+        if not messagebox.ask_confirmation(
+            "更改数据目录",
+            headline="下次启动时迁移数据",
+            message="新目录必须为空。配置、候选人、受管简历和备份将复制并校验，旧数据原样保留。",
+            detail=f"当前目录：{BASE_DIR}\n新目录：{selected}",
+            notice="请选择本人专用的本地文件夹。请先退出应用和应用启动的 Chrome，再重新打开应用。浏览器登录状态不会复制，需要时重新登录。",
+            yes_label="保存并在重启时迁移",
+            parent=self.root,
+        ):
+            return
+        try:
+            schedule_data_directory_change(BASE_DIR, Path(selected))
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror("数据目录", f"无法设置新目录：{exc}", parent=self.root)
+            return
+        messagebox.showinfo(
+            "数据目录", "已保存设置。当前会话仍使用原目录，重新启动后才会迁移数据。",
+            parent=self.root,
+        )
 
     def _data_operation_busy(self) -> bool:
         """Prevent backup/restore from racing with active candidate writes."""
@@ -5883,6 +5918,7 @@ class BossFilterGUI:
         self.stats_time_var = widgets.time_var
         self.stats_summary_vars = widgets.summary_vars
         self.stats_tree = widgets.tree
+        self._stats_tree_fingerprint = None
 
     def _load_stats_candidates(self, job_name=None):
         """Load candidates with the current stats filters applied.
@@ -6083,9 +6119,17 @@ class BossFilterGUI:
 
     def refresh_stats(self):
         """刷新数据统计页面 - 按岗位维度聚合"""
+        if getattr(self, 'stats_page', None) is None or not hasattr(self, 'stats_summary_vars') or not hasattr(self, 'stats_tree'):
+            return
+        try:
+            if not self.stats_tree.winfo_exists():
+                return
+        except tk.TclError:
+            return
         # 数据未变 + 过滤条件未变 → 跳过 Treeview 重建，避免页面切换卡顿
         current_job = self.stats_job_var.get() if hasattr(self, 'stats_job_var') else ""
         current_time = self.stats_time_var.get() if hasattr(self, 'stats_time_var') else ""
+        fingerprint = None
         if CANDIDATES_PATH.exists():
             stat = CANDIDATES_PATH.stat()
             fingerprint = (stat.st_mtime, stat.st_size)
@@ -6093,11 +6137,6 @@ class BossFilterGUI:
                     and current_job == self._stats_last_job
                     and current_time == self._stats_last_time):
                 return
-            self._stats_tree_fingerprint = fingerprint
-            self._stats_last_job = current_job
-            self._stats_last_time = current_time
-        elif self._stats_tree_fingerprint is not None:
-            self._stats_tree_fingerprint = None
 
         try:
             candidates = self._load_stats_candidates()
@@ -6119,6 +6158,9 @@ class BossFilterGUI:
                     values=values,
                     tags=('zebra_odd',) if row_index % 2 else (),
                 )
+            self._stats_tree_fingerprint = fingerprint
+            self._stats_last_job = current_job
+            self._stats_last_time = current_time
 
         except Exception as e:
             self.append_log(f"刷新统计失败：{e}")
@@ -11582,6 +11624,7 @@ class BossFilterGUI:
     def refresh_results(self, force=False):
         """刷新结果 - 增强版：支持表头排序、颜色标记和岗位+日期过滤"""
         if not hasattr(self, 'result_tree') or self.result_tree is None:
+            self._refresh_candidate_review_from_snapshot()
             return
 
         current_job = self.result_job_var.get() if hasattr(self, 'result_job_var') else ""
@@ -11667,6 +11710,7 @@ class BossFilterGUI:
             self._toggle_result_empty_state(state.visible_count == 0)
             self._tree_original_order = None
             self._update_result_review_button_state()
+            self._refresh_candidate_review_from_snapshot(state.all_candidates)
         except Exception as e:
             self.append_log(f"加载结果失败：{e}")
 
@@ -17194,6 +17238,27 @@ class BossFilterGUI:
             self._candidate_review_index = target
             self._render_candidate_review_workbench()
 
+    def _refresh_candidate_review_from_snapshot(self, candidates=None):
+        """Update a live review window when the result snapshot changes on the UI thread."""
+        window = getattr(self, 'candidate_review_window', None)
+        if window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if candidates is None:
+            try:
+                candidates = load_candidates_all(CANDIDATES_PATH)
+            except Exception as exc:
+                logger.warning("刷新候选人复核工作台数据失败：%s", exc)
+                return
+        self._candidate_review_candidates = refresh_review_candidates(
+            getattr(self, '_candidate_review_candidates', []) or [], candidates,
+        )
+        self._render_candidate_review_workbench()
+
     def _candidate_review_action_saved(self, current_key):
         """Refresh persisted data while keeping the current candidate selected."""
         old_index = getattr(self, '_candidate_review_index', 0)
@@ -17206,15 +17271,7 @@ class BossFilterGUI:
         except Exception as exc:
             logger.warning("刷新候选人复核工作台数据失败：%s", exc)
             persisted_candidates = []
-        persisted_by_key = {
-            self._candidate_identity_key(candidate): candidate
-            for candidate in persisted_candidates
-            if self._candidate_identity_key(candidate)[0]
-        }
-        candidates = [
-            persisted_by_key.get(self._candidate_identity_key(candidate), candidate)
-            for candidate in session_candidates
-        ]
+        candidates = refresh_review_candidates(session_candidates, persisted_candidates)
         self._candidate_review_candidates = candidates
         if not candidates:
             self._candidate_review_index = 0
@@ -17738,6 +17795,8 @@ def main():
 
     # 显示窗口前后复位，避免启动首帧偏移闪烁。
     _show_main_window_centered(root, startup_monitor_area)
+    if DATA_DIRECTORY_WARNING:
+        root.after_idle(lambda: messagebox.showwarning("数据目录", DATA_DIRECTORY_WARNING, parent=root))
 
     root.mainloop()
 

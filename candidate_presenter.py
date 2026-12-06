@@ -541,6 +541,37 @@ def format_candidate_decision_summary(candidate: dict[str, Any]) -> str:
     )
     return "\n".join(lines)
 
+def format_score_explanation_lines(candidate: Mapping[str, Any]) -> list[str]:
+    """Present reference scoring separately from the original rejection reason.
+
+    External hard-condition rejections store the neutral-rule explanation for
+    their reference score. Its hard-condition checks do not describe the job
+    that actually rejected the candidate (including older persisted records).
+    """
+    raw = candidate.get("score_explanation") or []
+    lines = [str(item) for item in raw] if isinstance(raw, list) else [str(raw)]
+    reference = candidate.get("rule_score")
+    if (
+        candidate.get("source") == "external"
+        and candidate.get("qualification_status") == "rejected"
+        and candidate.get("match_score") == 0
+        and isinstance(reference, (int, float))
+        and reference > 0
+        and "【评分构成】" in lines
+        and "【硬条件检查】" in lines
+    ):
+        # Only the scoring portion is meaningful for the neutral-rule run.
+        # The original rejection reasons are the authoritative stored evidence.
+        lines = lines[:lines.index("【硬条件检查】")]
+        lines[lines.index("【评分构成】")] = "【参考分构成（不计硬性条件）】"
+        reasons = candidate.get("qualification_reasons") or []
+        if isinstance(reasons, str):
+            reasons = [reasons]
+        lines += ["【实际筛选结果】", "未通过硬性条件筛选"]
+        lines += [str(reason) for reason in reasons if reason]
+    return lines
+
+
 def format_candidate_detail(
     c: Mapping[str, Any],
     *,
@@ -738,7 +769,7 @@ def format_candidate_detail(
             for note_line in str(c.get('blacklist_reason', '')).split('\n'):
                 lines.append(f"    {note_line}")
 
-    explanation = c.get('score_explanation') or []
+    explanation = format_score_explanation_lines(c)
     if explanation:
         lines.append("")
         lines.append("【评分解释】")

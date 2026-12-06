@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -334,7 +335,7 @@ DIST_DIR = BASE_DIR / "dist"
 BUILD_DIR = BASE_DIR / "build"
 VENV_DIR = BASE_DIR / "pack_venv"
 BUILD_STATE_PATH = BASE_DIR / ".build_state.json"
-BUILD_FINGERPRINT_VERSION = 1
+BUILD_FINGERPRINT_VERSION = 2
 LARGE_TRANSFER_THRESHOLD = 20 * 1024 * 1024
 SMALL_TRANSFER_WORKERS = 3
 TRANSFER_TIMEOUT_SECONDS = 600
@@ -564,7 +565,7 @@ def _create_mac_dmg():
     dmg_size_mb = int(app_size_mb) + 50
 
     settings = {
-        'format': 'UDBZ',
+        'format': 'UDZO',
         'size': f'{dmg_size_mb}m',
         'files': [str(app_dir)],
         'symlinks': {'Applications': '/Applications'},
@@ -585,6 +586,10 @@ def _create_mac_dmg():
         volume_name='BOSS简历筛选器',
         settings=settings,
     )
+
+    if not dmg_path.is_file() or dmg_path.stat().st_size <= 0:
+        raise RuntimeError("DMG 构建未生成有效文件")
+    subprocess.run(["hdiutil", "verify", str(dmg_path)], check=True, timeout=120)
 
     size_mb = dmg_path.stat().st_size / (1024 * 1024)
     print(f"  [OK] DMG: {dmg_path} ({size_mb:.1f} MB)")
@@ -2954,6 +2959,19 @@ def _release_asset_metadata(extra_paths=None, version=None):
             "size": path.stat().st_size,
             "sha256": _sha256_file(path),
         }
+        if key == "macos":
+            # This optional digest identifies the installed executable, whereas
+            # sha256 above always identifies the download ZIP for verification.
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    with archive.open("BOSS_ResumeFilter.app/Contents/MacOS/BOSS_ResumeFilter") as executable:
+                        digest = hashlib.sha256()
+                        for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                metadata[key]["executable_sha256"] = digest.hexdigest()
+            except (OSError, KeyError, zipfile.BadZipFile):
+                # Legacy artifacts/remote digest-only metadata remain supported.
+                pass
     return metadata
 
 
@@ -4050,6 +4068,43 @@ def _needs_cross_platform_rebuild(changed_files):
         return True
 
     return False
+
+
+def _set_macos_bundle_version(spec_path: Path, version: str) -> None:
+    """Set Finder version metadata in the generated spec before bundle signing."""
+    _validate_version_format(version)
+    bundle_version = ".".join((version.split(".") + ["0"] * 3)[:3])
+    tree = ast.parse(spec_path.read_text(encoding="utf-8"))
+    bundles = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name) and node.func.id == "BUNDLE"
+    ]
+    if len(bundles) != 1:
+        raise RuntimeError("生成的 macOS spec 必须包含一个 BUNDLE，已停止构建")
+    bundle = bundles[0]
+    if any(kw.arg in {None, "version", "info_plist"} for kw in bundle.keywords):
+        raise RuntimeError("生成的 macOS spec 版本配置结构变化，已停止构建")
+    bundle.keywords.extend([
+        ast.keyword(arg="version", value=ast.Constant(bundle_version)),
+        ast.keyword(arg="info_plist", value=ast.Dict(
+            keys=[ast.Constant("CFBundleVersion")],
+            values=[ast.Constant(bundle_version)],
+        )),
+    ])
+    ast.fix_missing_locations(tree)
+    spec_path.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
+
+
+def _macos_build_command(command: list[str], environment: dict | None) -> list[str]:
+    """Generate the same PyInstaller spec, then add version fields before building."""
+    subprocess.run(
+        [command[0], "-m", "PyInstaller.utils.cliutils.makespec", *command[3:]],
+        cwd=BASE_DIR, env=environment, check=True,
+    )
+    spec_path = BASE_DIR / "BOSS_ResumeFilter.spec"
+    _set_macos_bundle_version(spec_path, _read_version())
+    return [*command[:3], str(spec_path)]
 
 
 def _local_build_outputs():
@@ -5639,8 +5694,9 @@ def main():
 
         # 使用 Popen 实时显示进度
         start_time = time.time()
+        build_command = _macos_build_command(cmd, pyinstaller_env) if IS_MAC else cmd
         process = subprocess.Popen(
-            cmd,
+            build_command,
             env=pyinstaller_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

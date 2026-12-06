@@ -552,6 +552,26 @@ def build_settings_content_steps(
     self.data_maintenance_card = data_card
     ttk.Label(
         data_card,
+        text="数据目录：" + self._runtime_data_directory(),
+        font=self.font_label,
+        foreground=self.colors["text_secondary"],
+        background=self.colors["bg_card"],
+        wraplength=int(900 * self.dpi_scale * self.zoom_factor),
+        justify="left",
+    ).pack(anchor="w", pady=(0, 6))
+    directory_row = ttk.Frame(data_card, style="TFrame")
+    directory_row.pack(fill="x", pady=(0, 8))
+    ttk.Button(
+        directory_row, text="打开数据目录",
+        command=self._open_runtime_data_directory,
+    ).pack(side="left")
+    if self._can_change_data_directory():
+        ttk.Button(
+            directory_row, text="更改数据目录",
+            command=self._choose_runtime_data_directory,
+        ).pack(side="left", padx=(10, 0))
+    ttk.Label(
+        data_card,
         text=(
             "备份包含候选人、岗位配置、联系清单和已导入的简历副本。"
             "导出的 ZIP 未加密，请保存在受控位置。"
