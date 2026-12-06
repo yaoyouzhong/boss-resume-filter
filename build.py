@@ -2243,7 +2243,7 @@ def _remote_file_sha256(url, token=None):
 
 
 def _request_get(url, **kwargs):
-    """GET one URL, keeping all Gitee HTTP traffic off configured proxies."""
+    """GET one URL using the selected Gitee path or inherited GitHub network."""
     hostname = (requests.utils.urlparse(url).hostname or "").lower()
     if hostname == "gitee.com" or hostname.endswith(".gitee.com"):
         return _gitee_session().get(url, **kwargs)

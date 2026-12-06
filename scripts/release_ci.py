@@ -1425,7 +1425,7 @@ def _transfer_github_artifacts_to_gitee(
 
     print(
         "  [流水线] GitHub 按环境代理下载；"
-        f"Gitee 直连上传 workers={upload_workers}"
+        f"Gitee {'沿用环境网络' if build.gitee_uses_environment_network() else '直连'}上传 workers={upload_workers}"
     )
     try:
         with ThreadPoolExecutor(max_workers=upload_workers) as executor:
