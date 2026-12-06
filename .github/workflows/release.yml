@@ -1,9 +1,19 @@
 name: Build & Stage GitHub Release
-run-name: Release v${{ inputs.version }}${{ inputs.dry_run && ' (Dry Run)' || '' }}
+run-name: ${{ inputs.candidate_only && 'Candidate' || 'Release' }} v${{ inputs.version }}${{ inputs.dry_run && ' (Dry Run)' || '' }}
 
 on:
   workflow_dispatch:
     inputs:
+      candidate_only:
+        description: "Build non-release Actions artifacts from the release candidate; no tag or Release"
+        required: false
+        default: false
+        type: boolean
+      candidate_run_id:
+        description: "Successful candidate Actions run to reuse byte-for-byte after source approval"
+        required: false
+        default: ""
+        type: string
       version:
         description: "Version without v prefix, for example 2.21"
         required: true
@@ -24,7 +34,8 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 env:
   PYTHONIOENCODING: utf-8
@@ -38,7 +49,7 @@ concurrency:
 jobs:
   prepare:
     name: Strict release gate
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     outputs:
       version: ${{ steps.prepare.outputs.version }}
@@ -58,7 +69,7 @@ jobs:
       - name: Setup Python 3.12
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
           cache: pip
           cache-dependency-path: |
             requirements.txt
@@ -75,18 +86,22 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_AUTHORIZATION: ${{ inputs.authorization }}
           RELEASE_CONTENT_SHA: ${{ inputs.content_sha }}
-        run: >-
-          python scripts/release_ci.py prepare
-          --version "$env:RELEASE_VERSION"
-          --authorization "$env:RELEASE_AUTHORIZATION"
-          --approved-content-sha "$env:RELEASE_CONTENT_SHA"
-          --github-output "$env:GITHUB_OUTPUT"
+          CANDIDATE_ONLY: ${{ inputs.candidate_only }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          if ($env:CANDIDATE_ONLY -eq "true") {
+            if ($env:CANDIDATE_RUN_ID -ne "") { throw "Candidate cannot reuse another run" }
+            python scripts/release_ci.py prepare --native-candidate --version "$env:RELEASE_VERSION" --authorization "$env:RELEASE_AUTHORIZATION" --github-output "$env:GITHUB_OUTPUT"
+          } else {
+            if ($env:RELEASE_DRY_RUN -ne "true" -and $env:CANDIDATE_RUN_ID -notmatch '^\d+$') { throw "Formal staging requires a completed candidate run" }
+            python scripts/release_ci.py prepare --version "$env:RELEASE_VERSION" --authorization "$env:RELEASE_AUTHORIZATION" --approved-content-sha "$env:RELEASE_CONTENT_SHA" --github-output "$env:GITHUB_OUTPUT"
+          }
 
   build_windows:
     name: Build Windows artifacts
     needs: prepare
-    if: ${{ inputs.dry_run == false && needs.prepare.outputs.needs_windows == 'true' }}
-    runs-on: windows-latest
+    if: ${{ inputs.dry_run == false && inputs.candidate_run_id == '' && needs.prepare.outputs.needs_windows == 'true' }}
+    runs-on: windows-2025
     timeout-minutes: 45
 
     steps:
@@ -99,7 +114,7 @@ jobs:
       - name: Setup Python 3.12
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
           cache: pip
           cache-dependency-path: |
             requirements.txt
@@ -107,6 +122,9 @@ jobs:
 
       - name: Install build dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-build.txt
+
+      - name: Verify pinned runtime
+        run: python scripts/build_runtime.py verify --platform windows
 
       - name: Build and verify Windows packages
         env:
@@ -115,6 +133,9 @@ jobs:
           python build.py --ci --release --strict-changelog --prepared-sha "$env:RELEASE_SHA"
           python build_education_tool.py --ci
 
+      - name: Record actual Windows runtime and package SHA256
+        run: python scripts/build_runtime.py manifest --platform windows
+
       - name: Upload Windows workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -122,14 +143,15 @@ jobs:
           path: |
             dist/BOSS_ResumeFilter.exe
             dist/EducationCertificateTool.exe
+            dist/runtime-windows.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   build_macos:
     name: Build macOS artifacts
     needs: prepare
-    if: ${{ inputs.dry_run == false && needs.prepare.outputs.needs_macos == 'true' }}
-    runs-on: macos-latest
+    if: ${{ inputs.dry_run == false && inputs.candidate_run_id == '' && needs.prepare.outputs.needs_macos == 'true' }}
+    runs-on: macos-26
     timeout-minutes: 45
 
     steps:
@@ -139,22 +161,23 @@ jobs:
           ref: ${{ needs.prepare.outputs.release_sha }}
           fetch-depth: 1
 
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-build.txt
+      - name: Install pinned Python 3.12.16 and Tcl/Tk 9.0.4
+        shell: bash
+        run: bash scripts/install_mac_build_python.sh "$RUNNER_TEMP/boss-pinned-python"
 
       - name: Install build dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-build.txt
+
+      - name: Verify pinned runtime
+        run: python scripts/build_runtime.py verify --platform macos
 
       - name: Build and verify macOS packages
         env:
           RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
         run: python build.py --ci --release --strict-changelog --prepared-sha "$RELEASE_SHA"
+
+      - name: Record actual macOS runtime and package SHA256
+        run: python scripts/build_runtime.py manifest --platform macos
 
       - name: Upload macOS workflow artifacts
         uses: actions/upload-artifact@v4
@@ -163,21 +186,26 @@ jobs:
           path: |
             dist/BOSS_ResumeFilter_mac.zip
             dist/BOSS_ResumeFilter.dmg
+            dist/runtime-macos.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   stage_github:
     name: Stage GitHub draft artifacts
+    permissions:
+      contents: write
+      actions: read
     needs: [prepare, build_windows, build_macos]
     if: >-
       ${{
         inputs.dry_run == false &&
+        inputs.candidate_only == false &&
         always() &&
         needs.prepare.result == 'success' &&
         (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped') &&
         (needs.build_macos.result == 'success' || needs.build_macos.result == 'skipped')
       }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
 
     steps:
@@ -190,7 +218,7 @@ jobs:
       - name: Setup Python 3.12
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
           cache: pip
           cache-dependency-path: requirements-release.txt
 
@@ -198,18 +226,60 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r requirements-release.txt
 
       - name: Download Windows workflow artifact
-        if: ${{ needs.prepare.outputs.needs_windows == 'true' }}
+        if: ${{ needs.prepare.outputs.needs_windows == 'true' && inputs.candidate_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           name: windows-release
           path: dist
 
-      - name: Download macOS workflow artifacts
-        if: ${{ needs.prepare.outputs.needs_macos == 'true' }}
+      - name: Reuse exact Windows native candidate artifact
+        if: ${{ needs.prepare.outputs.needs_windows == 'true' && inputs.candidate_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download macOS workflow artifact
+        if: ${{ needs.prepare.outputs.needs_macos == 'true' && inputs.candidate_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           name: macos-release
           path: dist
+
+      - name: Reuse exact macOS native candidate artifact
+        if: ${{ needs.prepare.outputs.needs_macos == 'true' && inputs.candidate_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: dist
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify downloaded package provenance before staging
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          NEED_WINDOWS: ${{ needs.prepare.outputs.needs_windows }}
+          NEED_MACOS: ${{ needs.prepare.outputs.needs_macos }}
+        run: |
+          $source = $env:RELEASE_SHA
+          if ($env:CANDIDATE_RUN_ID) {
+            if ($env:CANDIDATE_RUN_ID -notmatch '^\d+$') { throw "Invalid candidate run ID" }
+            $run = gh run view $env:CANDIDATE_RUN_ID --json headSha,event,conclusion,displayTitle,workflowName | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne "success" -or $run.event -ne "workflow_dispatch" -or $run.displayTitle -ne "Candidate v$env:RELEASE_VERSION" -or $run.workflowName -ne "Build & Stage GitHub Release") { throw "Unverified candidate run" }
+            $source = $run.headSha
+          }
+          $platforms = @()
+          if ($env:NEED_WINDOWS -eq "true") { $platforms += "windows" }
+          if ($env:NEED_MACOS -eq "true") { $platforms += "macos" }
+          if ($platforms.Count) {
+            python scripts/build_runtime.py verify-staged --source-sha $source --platforms $platforms
+            if ($LASTEXITCODE -ne 0) { throw "Artifact provenance failed" }
+          }
 
       - name: Stage immutable tag and GitHub Draft Release
         env:

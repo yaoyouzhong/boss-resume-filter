@@ -45,6 +45,7 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
         sys.path.insert(0, str(import_path))
 
 import build  # noqa: E402
+import release_native_acceptance  # noqa: E402
 import release_content_review  # noqa: E402
 import release_retry  # noqa: E402
 import release_download  # noqa: E402
@@ -641,6 +642,26 @@ def prepare_release(
     if dry_run:
         print("  Dry Run：未创建标签、未上传附件、未发布")
     return result
+
+
+def prepare_native_candidate(version, authorization, *, github_output=None):
+    """Read-only candidate gate: build artifacts, never tags or releases."""
+    version = _normalize_version(version)
+    if authorization != f"准备原生验收 v{version}":
+        _fail("候选构建授权不匹配")
+    if (os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or os.environ.get("GITHUB_REF_NAME") != f"codex/release-v{version}"):
+        _fail("原生候选只能在明确版本的独立验收分支构建")
+    head = _git_text("rev-parse", "HEAD")
+    if _version_at_ref(head) != version:
+        _fail("候选版本不匹配")
+    build._preflight_checks(require_clean=True, strict_changelog=True)
+    _write_github_outputs(github_output, {
+        "version": version, "tag": f"v{version}", "release_sha": head,
+        "resume": "false", "needs_windows": "true", "needs_macos": "true",
+        "content_sha": "",
+    })
 
 
 def _notes_file(title: str, body: str) -> Path:
@@ -1710,6 +1731,8 @@ def finalize_release_local(
     authorization: str,
     release_sha: str,
     approved_content_sha: str,
+    *,
+    acceptance_file: Path | None = None,
 ) -> dict:
     """Mirror staged artifacts from local machine, publish, and verify."""
     version = _normalize_version(version)
@@ -1752,6 +1775,19 @@ def finalize_release_local(
         if github_assets is None:
             _fail("GitHub 暂存未完成：本版本附件不完整")
         _write_release_state(version, release_sha, phase, "complete")
+
+        if release_native_acceptance.required(version):
+            try:
+                identities = release_native_acceptance.asset_identity(
+                    github_assets, _release_artifacts(version), build._asset_digest_sha256
+                )
+                release_native_acceptance.verify_receipt(
+                    acceptance_file, version, release_sha,
+                    _git_text("rev-parse", f"{release_sha}^{{tree}}"), identities,
+                )
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                _fail(f"禁止公开未通过原生验收的正式包：{exc}")
+            _write_release_state(version, release_sha, "native_acceptance", "complete")
 
         # The hosted stage already verifies local build bytes against GitHub's
         # size/SHA256 digest. Publish the primary source before downloading the
@@ -1873,6 +1909,7 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--approved-content-sha", default="")
     prepare.add_argument("--github-output")
     prepare.add_argument("--dry-run", action="store_true")
+    prepare.add_argument("--native-candidate", action="store_true")
 
     stage = subparsers.add_parser("stage-github", help="在 Actions 暂存 GitHub Draft")
     stage.add_argument("--version", required=True)
@@ -1885,6 +1922,7 @@ def _build_parser() -> argparse.ArgumentParser:
     finalize.add_argument("--authorization", required=True)
     finalize.add_argument("--release-sha", required=True)
     finalize.add_argument("--approved-content-sha", required=True)
+    finalize.add_argument("--native-acceptance", type=Path)
 
     verify = subparsers.add_parser("verify-public", help="核验公开下载和在线清单")
     verify.add_argument("--version", required=True)
@@ -1898,6 +1936,11 @@ def main() -> int:
     try:
         if args.command == "prepare":
             env_dry_run = os.environ.get("RELEASE_DRY_RUN", "").lower() == "true"
+            if args.native_candidate:
+                if args.dry_run or env_dry_run:
+                    _fail("候选构建与 Dry Run 不可组合")
+                prepare_native_candidate(args.version, args.authorization, github_output=args.github_output)
+                return 0
             prepare_release(
                 args.version,
                 args.authorization,
@@ -1913,7 +1956,7 @@ def main() -> int:
         elif args.command == "finalize-local":
             finalize_release_local(
                 args.version, args.authorization, args.release_sha,
-                args.approved_content_sha,
+                args.approved_content_sha, acceptance_file=args.native_acceptance,
             )
         else:
             verify_public_endpoints(args.version)

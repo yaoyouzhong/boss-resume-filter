@@ -2,5 +2,5 @@
 -r requirements-release.txt
 
 # CI 打包工具；dmgbuild 仅在 macOS 安装
-pyinstaller
-dmgbuild; sys_platform == "darwin"
+pyinstaller==6.20.0
+dmgbuild==1.6.7; sys_platform == "darwin"

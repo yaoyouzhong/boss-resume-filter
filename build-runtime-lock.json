@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "windows": {
+    "python": "3.12.10",
+    "tcl": "8.6.15",
+    "tk": "8.6.15",
+    "pyinstaller": "6.20.0",
+    "machine": "AMD64"
+  },
+  "macos": {
+    "python": "3.12.16",
+    "tcl": "9.0.4",
+    "tk": "9.0.4",
+    "pyinstaller": "6.20.0",
+    "machine": "arm64",
+    "archive": "cpython-3.12.16+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "9d6d9d0d85feda3f9cb4eb3e048f0fed21ed280feda087927eaa4fbc7124826f"
+  }
+}

@@ -93,3 +93,9 @@ python tests/manual/verify_native_candidate.py
 最后一条启动真实 Tk 源码 GUI，复制源文件和公开模板到临时目录，验证导入对话框、去重、人工复核、Excel 和重新打开；Linux 需要可用显示（可使用独立 Xvfb）。它使用合成数据、禁止网络、不读取真实凭据，不能替代 EXE/DMG 原生验收。全量回归中的平台模拟测试不启动 Word 或 PowerShell。
 
 Mac 的官方 DMG 构建使用 UDZO 格式，产物非空且 `hdiutil verify` 成功后才报告完成；失败不能用诊断镜像替代正式候选。`tests/manual/verify_codex_subscription.py --live` 会使用本机已登录订阅，合成证书图的中文字体按 Windows/macOS/Linux 选择；Windows 保留原有 WINDIR 字体路径，Mac 不依赖 WINDIR。没有中文字体时明确停止，不用缺字图继续测试。
+
+### v2.36 起的最终包身份
+
+原生验收改为下载同一次成功的候选 Actions run 产物，按随附 runtime manifest 核验源码 SHA、tree、平台运行时、每个文件 size/SHA256。候选的实际 EXE、独立证书工具、DMG 中安装的 App、同源 ZIP 均明确归属本次 run；不得以另一次本机构建的摘要代替。上一轮未变的业务证据沿用，最终包只做实际启动、滚动/弹窗定向和受影响的迁移路径核对。Mac 触控板及压力复验尚未完成时不得标为通过。
+
+正式暂存阶段必须复用已验证候选 run，同一 tree 和相同字节；公开前以 Draft 实际摘要再次核对原生凭证。若同版本任一附件变更，原生凭证失效。

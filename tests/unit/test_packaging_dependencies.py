@@ -118,7 +118,8 @@ def test_release_workflow_stages_only_github_after_both_platform_builds():
     workflow = (BASE_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
     assert "needs: [prepare, build_windows, build_macos]" in workflow
-    assert "runs-on: windows-latest" in workflow
+    assert "runs-on: windows-2025" in workflow
+    assert "runs-on: macos-26" in workflow
     assert "scripts/release_ci.py stage-github" in workflow
     assert "GITEE_TOKEN" not in workflow
     assert "finalize-local" not in workflow

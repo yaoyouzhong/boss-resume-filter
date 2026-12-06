@@ -9,7 +9,7 @@ boss-resume-filter/
 ├── .github/              # GitHub 工作流、品牌资产、Issue/PR 模板和仓库社区配置
 ├── diagram/              # README 使用的可缩放数据流和架构图；每个主题单独子目录
 ├── docs/                 # GitHub Pages 产品首页、图文手册、演示截图和办公交付材料
-├── gui_main.py            # 图形界面主程序（v2.35）
+├── gui_main.py            # 图形界面主程序（v2.36）
 ├── bossmaster.py          # BOSS 扫描、筛选、联系和导出主程序
 ├── education_tool*.py     # 独立学历核验工具入口、配置与安全
 ├── *_controller.py        # 领域动作编排；不持有 Tk 控件
@@ -94,9 +94,9 @@ boss-resume-filter/
 - PR 不作统一要求；核心筛选、自动打招呼、存储、更新器、发布脚本、CI/CD 或大范围修改应使用 PR；面向 `master` 的 PR 由 `PR Checks` 验证，PR 合并始终是独立授权，合并不会触发发布
 - OpenAI Codex 对提交内容有实质性产出时，提交正文末尾必须在空行后追加官方共同作者尾注 `Co-authored-by: Codex <codex@openai.com>`；仅咨询、审阅或机械执行 Git 命令不计为实质性产出。不得为了刷新 GitHub Contributors 制造空提交、给 Codex 未参与的提交署名或重写既有历史；Squash 合并后必须核验 `master` 最终提交仍保留该尾注，GitHub Contributors 的展示延迟不视为交付失败
 - 普通分支推送、PR 合并、删除分支/worktree/临时文件默认须分别获得用户授权。用户准确授权“`一键交付分支 <branch>`”后，该一次授权仅覆盖指定分支的本地门禁、普通 push、创建/复用 PR、等待 `PR Checks`、Squash 合并、同步 GitHub/Gitee `master`、删除本地和远端分支、快进本地 `master`；不覆盖 rebase、force push、worktree 删除、冲突处理或正式发布。任一门禁/CI/一致性检查失败必须停止且不得清理分支
-- 用户准确授权“`一键发布版本 vX.Y`”后，统一入口允许提交当前 `codex/*` 开发分支、同步版本材料、先完成用户视角内容审核，再运行严格门禁、普通 push、创建/复用发布候选 PR 并等待 `PR Checks`；随后必须完整展示最终标题、正文、候选提交和内容审核结果并停在内容确认阶段，不得合并、创建 tag、构建安装包或公开 Release。用户可在该阶段反复调整版本内容；产品代码指纹未变化且已有同指纹成功回归凭证时，纯发布文案调整只重跑文档、版本和发布内容门禁，否则必须重跑完整回归和 CI；任一修改都使旧确认自动失效
+- 用户准确授权“`一键发布版本 vX.Y`”后，统一入口允许提交当前 `codex/*` 开发分支、同步版本材料、先完成用户视角内容审核，再运行严格门禁、普通 push、创建/复用发布候选 PR 并等待 `PR Checks`；随后必须完整展示最终标题、正文、候选提交和内容审核结果并停在内容确认阶段，不得合并、创建 tag 或公开 Release；v2.36 起，用户明确要求准备实际安装包时，可从已冻结的独立候选分支触发只读权限 Candidate 工作流构建一次并进行双端验收，不触发正式发布。用户可在该阶段反复调整版本内容；产品代码指纹未变化且已有同指纹成功回归凭证时，纯发布文案调整只重跑文档、版本和发布内容门禁，否则必须重跑完整回归和 CI；任一修改都使旧确认自动失效
 - 用户准确授权“`一键发布版本 vX.Y，包含 <branch-a>、<branch-b>...`”时，统一入口可从双远端一致的 `master` 创建 `codex/release-vX.Y` 聚合分支，按声明顺序合入显式列出的干净分支并验证每个分支记录的 GUI 实测提交；不得自动纳入未列出的分支。候选提交新增历史中已经包含的其他本地 `codex/*` 阶段分支只加入验收后清理计划，不得据此改变合并内容。各分支测试与最终聚合测试都必须通过，冲突、来源不明、实测提交变化或组合回归失败立即停止，不自动解决冲突
-- 只有用户在候选 PR、CI、最终内容和自动清理分支名单展示完成后准确授权“`确认发布 vX.Y`”，才允许核验内容与候选 tree 凭证、Squash 合并、同步 GitHub/Gitee `master`、自动切换到可发布的 `master` 工作区、触发双平台构建、创建不可变 tag、公开 GitHub/Gitee Release、同步 `latest.json`、完成线上验收，并在全部成功后清理候选分支及候选新增历史中已记录的 `codex/*` 阶段分支。清理前必须再次验证分支头、远端指向和关联 worktree 均未变化；干净的关联 worktree 可以切为 detached `origin/master` 以释放分支，但不得删除 worktree 目录。正式发布失败、中断、分支变化、远端不一致或 worktree 变脏时必须保留未清理分支；候选 tree、版本、标题、正文、PR head、目标分支、测试凭证或清理计划发生变化后旧确认自动失效；确认不覆盖 rebase、force push、冲突处理、移动公开 tag 或删除 worktree
+- 只有用户在候选 PR、CI、最终内容和自动清理分支名单展示完成后准确授权“`确认发布 vX.Y`”，才允许核验内容与候选 tree 凭证、Squash 合并、同步 GitHub/Gitee `master`、自动切换到可发布的 `master` 工作区、v2.36 起验证候选 run 与审核提交一致，复用同 tree、同摘要的预构建双平台产物，创建不可变 tag、暂存 GitHub Draft 并停止等待原生验收凭证；只有再次明确确认并验证两端实际附件 size/SHA256 与凭证完全一致才公开 GitHub/Gitee Release、同步 `latest.json`、完成线上验收，并在全部成功后清理候选分支及候选新增历史中已记录的 `codex/*` 阶段分支。清理前必须再次验证分支头、远端指向和关联 worktree 均未变化；干净的关联 worktree 可以切为 detached `origin/master` 以释放分支，但不得删除 worktree 目录。正式发布失败、中断、分支变化、远端不一致或 worktree 变脏时必须保留未清理分支；候选 tree、版本、标题、正文、PR head、目标分支、测试凭证或清理计划发生变化后旧确认自动失效；确认不覆盖 rebase、force push、冲突处理、移动公开 tag 或删除 worktree
 - `release_flow.py` 是正常发布的唯一用户入口；`release_prepare.py`、`release_delivery.py`、`pr_delivery.py` 和 `release_dispatch.py` 仅作为确定性底层与故障恢复入口。任一阶段失败必须保留可恢复状态；发布状态必须记录 Actions run、每阶段开始/结束/耗时/尝试次数、逐附件下载/上传状态和脱敏错误。GitHub 下载使用环境代理，默认按 1 MiB 分段、总计最多 4 路下载；片段独立重试并持久化校验记录，读取超时与片段总时限共同限制慢速停滞，整包 size/SHA256 校验通过后才上传。不支持 Range 时回退普通续传。附件校验完成后立即进入 Gitee 最多 2 路直连上传队列，与下一个附件下载形成流水线；上传状态必须区分 queued 与实际占用工作线程的 uploading，并实时记录完成/失败；2026-09-11 对 v2.33.1 四个真实附件按 1/2/2/1 路交叉实测：单路平均 356.984 秒、两路平均 139.055 秒，四轮均无连接失败或重试，因此默认上传并发更新为 2；保留单路回退，不扩展为无界并发。续跑时先验证已完成阶段的后置条件，满足则跳过，不能从头重复所有远端操作；GitHub 已公开后不得回滚，只能幂等续跑 Gitee、清单同步和公开验收。Windows 项目代码启动 Git、Python、Ruff、PyInstaller、GitHub CLI、WMIC、taskkill 等控制台子进程必须统一经过 `subprocess_utils.py`：发布/测试进程复用现有控制台，使 Git/gh 后代继承同一终端且不再新建窗口；无控制台 GUI 才使用 `CREATE_NO_WINDOW` 并回放输出。禁止为发布 CLI 使用 `CREATE_NEW_CONSOLE`，Windows Terminal 会把所谓隐藏控制台激活到前台；确需显示的 Chrome 等图形程序必须显式声明 `show_window=True`。外层编排器也必须使用 `windowsHide`、`Start-Process -WindowStyle Hidden` 或等价方式启动顶层命令
 - 发布准备 PR 合并前执行 `/neat-freak`、文案润色和风险相关实测；授权后由工作流重跑严格门禁并核验公开下载、自动更新和双远端状态
 - 已公开 tag 不得移动或覆盖，修复必须发布更高补丁版本；同一提交允许断点续跑
