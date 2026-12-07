@@ -28,9 +28,14 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
     if str(import_path) not in sys.path:
         sys.path.insert(0, str(import_path))
 
+from release_workspace import product_root  # noqa: E402
+
+BASE_DIR = product_root(BASE_DIR)
+
 import build  # noqa: E402
 from product_fingerprint import product_code_fingerprint  # noqa: E402
 import release_retry  # noqa: E402
+import release_runtime  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
@@ -634,7 +639,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    build.run_in_venv(__file__)
+    release_runtime.run_in_release_venv(__file__)
     args = _build_parser().parse_args()
     try:
         prepare_release(
