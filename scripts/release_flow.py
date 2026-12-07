@@ -26,11 +26,16 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
         sys.path.insert(0, str(import_path))
 
 import pr_delivery  # noqa: E402
+from release_workspace import product_root  # noqa: E402
+
+BASE_DIR = product_root(BASE_DIR)
+
 import build  # noqa: E402
 import release_content_review  # noqa: E402
 import release_dispatch  # noqa: E402
 import release_native_acceptance  # noqa: E402
 import release_prepare  # noqa: E402
+import release_runtime  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
@@ -759,7 +764,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    release_prepare.build.run_in_venv(__file__)
+    release_runtime.run_in_release_venv(__file__)
     args = _build_parser().parse_args()
     try:
         if args.confirm:

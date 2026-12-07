@@ -13,7 +13,9 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from subprocess_utils import hidden_subprocess  # noqa: E402
+from release_workspace import product_root  # noqa: E402
 
+BASE_DIR = product_root(BASE_DIR)
 subprocess = hidden_subprocess(subprocess)
 
 EXCLUDED_PATHS = frozenset({

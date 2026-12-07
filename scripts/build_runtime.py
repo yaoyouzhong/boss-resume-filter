@@ -17,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from subprocess_utils import hidden_subprocess  # noqa: E402
 subprocess = hidden_subprocess(subprocess)
+from release_workspace import product_root  # noqa: E402
+ROOT = product_root(ROOT)
 LOCK_PATH = ROOT / "build-runtime-lock.json"
 PLATFORMS = ("windows", "macos")
 

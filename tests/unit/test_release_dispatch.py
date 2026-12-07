@@ -1,7 +1,9 @@
 import importlib.util
+import json
 from argparse import Namespace
 from contextlib import contextmanager
 from pathlib import Path
+import tempfile
 from unittest.mock import patch
 
 
@@ -70,7 +72,7 @@ def test_formal_release_authorization_must_match_before_preflight():
     preflight.assert_not_called()
 
 
-def test_main_switches_to_pack_venv_before_formal_release():
+def test_main_switches_to_release_venv_before_formal_release():
     events = []
     args = Namespace(
         version="2.22",
@@ -80,11 +82,13 @@ def test_main_switches_to_pack_venv_before_formal_release():
         timeout=30,
         poll_interval=2,
         stall_timeout=10,
+        native_acceptance=None,
+        candidate_run_id=None,
     )
     with (
         patch.object(
-            release_dispatch.release_prepare.build,
-            "run_in_venv",
+            release_dispatch.release_runtime,
+            "run_in_release_venv",
             side_effect=lambda *_: events.append("venv"),
         ) as run_in_venv,
         patch.object(release_dispatch, "_build_parser") as build_parser,
@@ -99,6 +103,45 @@ def test_main_switches_to_pack_venv_before_formal_release():
 
     run_in_venv.assert_called_once_with(release_dispatch.__file__)
     assert events == ["venv", "dispatch"]
+
+
+def test_cli_forwards_native_receipt_and_candidate_run_without_rebuilding():
+    argv = [
+        "release_dispatch.py", "--version", "2.37", "--execute",
+        "--authorization", "确认正式发布 v2.37", "--approved-content-sha", "c" * 64,
+        "--candidate-run-id", "47645612324", "--native-acceptance", "approved.json",
+    ]
+    with (
+        patch.object(release_dispatch.sys, "argv", argv),
+        patch.object(release_dispatch.release_runtime, "run_in_release_venv"),
+        patch.object(release_dispatch, "dispatch_release") as dispatch,
+    ):
+        assert release_dispatch.main() == 0
+    assert dispatch.call_args.kwargs["candidate_run_id"] == 47645612324
+    assert dispatch.call_args.kwargs["acceptance_file"] == Path("approved.json")
+    assert dispatch.call_args.kwargs["approved_content_sha"] == "c" * 64
+
+
+def test_public_verification_uses_both_contracts_without_product_cli():
+    with (
+        patch.object(release_dispatch.build, "_verify_release_remote_state", return_value=True) as verify,
+        patch.object(release_dispatch.release_ci, "verify_public_endpoints") as endpoints,
+        patch.object(release_dispatch, "_run") as run,
+    ):
+        release_dispatch._verify_public_release("2.37")
+    verify.assert_called_once_with("2.37")
+    endpoints.assert_called_once_with("2.37")
+    run.assert_not_called()
+
+
+def test_public_verification_fails_closed_before_endpoint_probes():
+    with (
+        patch.object(release_dispatch.build, "_verify_release_remote_state", return_value=False),
+        patch.object(release_dispatch.release_ci, "verify_public_endpoints") as endpoints,
+    ):
+        with _raises(release_dispatch.ReleaseDispatchError, "远端状态核验失败"):
+            release_dispatch._verify_public_release("2.37")
+    endpoints.assert_not_called()
 
 
 def test_matching_runs_requires_both_version_and_immutable_sha():
@@ -493,6 +536,8 @@ def test_workflow_dispatch_accepts_lost_response_when_run_was_created():
         ["gh"], 1, stdout="", stderr="connection reset"
     )
     with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
         patch.object(
             release_dispatch,
             "_git_text",
@@ -506,12 +551,166 @@ def test_workflow_dispatch_accepts_lost_response_when_run_was_created():
         patch.object(release_dispatch, "_run", return_value=failed) as run,
         patch.object(release_dispatch.time, "sleep") as sleep,
     ):
-        release_dispatch._dispatch_workflow(
+        actual = release_dispatch._dispatch_workflow(
             "2.22", "确认正式发布 v2.22", "c" * 64
         )
+        intent = json.loads((Path(temporary) / "dist/release-recovery/dispatch-v2.22.json").read_text())
+        assert actual == created
+        assert intent["state"] == "bound"
+        assert intent["run_id"] == 123
 
     run.assert_called_once()
     sleep.assert_not_called()
+
+
+def test_workflow_dispatch_persists_intent_before_post_and_binds_success():
+    created = _run(125)
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        path = root / "dist/release-recovery/dispatch-v2.37.json"
+        def post(args, **kwargs):
+            intent = json.loads(path.read_text())
+            assert intent["state"] == "in_flight"
+            assert intent["previous_run_ids"] == [100]
+            assert intent["identity"] == {
+                "version": "2.37", "release_sha": "a" * 40,
+                "approved_content_sha": "c" * 64,
+                "candidate_run_id": 47645612324, "workflow": "release.yml", "ref": "master",
+            }
+            assert "candidate_run_id=47645612324" in args
+            return release_dispatch.subprocess.CompletedProcess(args, 0, "", "")
+        created["displayTitle"] = "Release v2.37"
+        previous = {**_run(100), "displayTitle": "Release v2.37"}
+        with (
+            patch.object(release_dispatch, "BASE_DIR", root),
+            patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+            patch.object(release_dispatch, "_list_release_runs", return_value=[previous]),
+            patch.object(release_dispatch, "_discover_new_run", return_value=created) as observe,
+            patch.object(release_dispatch, "_run", side_effect=post) as run,
+        ):
+            assert release_dispatch._dispatch_workflow("2.37", "确认正式发布 v2.37", "c" * 64, 47645612324) == created
+        assert json.loads(path.read_text())["run_id"] == 125
+        run.assert_called_once()
+        observe.assert_called_once_with("2.37", "a" * 40, {100})
+
+
+def test_workflow_dispatch_waits_for_eventual_run_visibility_without_reposting():
+    created = _run(130)
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
+        patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+        patch.object(release_dispatch, "_list_release_runs", side_effect=[[], [], [created]]) as listing,
+        patch.object(release_dispatch, "_run", return_value=release_dispatch.subprocess.CompletedProcess([], 1, "", "connection reset")) as post,
+        patch.object(release_dispatch.time, "monotonic", return_value=0),
+        patch.object(release_dispatch.time, "sleep") as sleep,
+    ):
+        assert release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64) == created
+        assert listing.call_count == 3
+        post.assert_called_once()
+        sleep.assert_called_once_with(3)
+
+
+def test_workflow_dispatch_unknown_response_survives_process_resume_without_post():
+    created = _run(126)
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        path = root / "dist/release-recovery/dispatch-v2.22.json"
+        with (
+            patch.object(release_dispatch, "BASE_DIR", root),
+            patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+            patch.object(release_dispatch, "_list_release_runs", return_value=[]),
+            patch.object(release_dispatch, "_run", side_effect=release_dispatch.subprocess.TimeoutExpired("gh", 10)) as post,
+            patch.object(release_dispatch, "_discover_new_run", side_effect=release_dispatch.ReleaseDispatchError("not visible")),
+        ):
+            with _raises(release_dispatch.ReleaseDispatchError, "结果尚未确定"):
+                release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64)
+        assert json.loads(path.read_text())["state"] == "unknown"
+        post.assert_called_once()
+        # A fresh invocation observes the original saved IDs, even if the run
+        # has become visible since the first process stopped.
+        with (
+            patch.object(release_dispatch, "BASE_DIR", root),
+            patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+            patch.object(release_dispatch, "_list_release_runs") as listing,
+            patch.object(release_dispatch, "_run") as post,
+            patch.object(release_dispatch, "_discover_new_run", return_value=created) as observe,
+        ):
+            assert release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64) == created
+        post.assert_not_called()
+        listing.assert_not_called()
+        observe.assert_called_once_with("2.22", "a" * 40, set())
+        assert json.loads(path.read_text())["state"] == "bound"
+
+
+def test_workflow_dispatch_bound_intent_rechecks_actual_run_without_new_post():
+    created = _run(127)
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
+        patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+        patch.object(release_dispatch, "_list_release_runs", return_value=[]),
+        patch.object(release_dispatch, "_discover_new_run", return_value=created),
+        patch.object(release_dispatch, "_run", return_value=release_dispatch.subprocess.CompletedProcess([], 0, "", "")) as post,
+    ):
+        release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64)
+        with patch.object(release_dispatch, "_run_view", return_value=created) as view:
+            assert release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64) == created
+        view.assert_called_once_with(127)
+        post.assert_called_once()
+
+
+def test_workflow_dispatch_explicit_rejection_allows_only_later_independent_retry():
+    created = _run(128)
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
+        patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+        patch.object(release_dispatch, "_list_release_runs", return_value=[]),
+        patch.object(release_dispatch, "_discover_new_run", return_value=created) as observe,
+        patch.object(release_dispatch, "_run", side_effect=[
+            release_dispatch.subprocess.CompletedProcess([], 1, "", "HTTP 403: denied"),
+            release_dispatch.subprocess.CompletedProcess([], 0, "", ""),
+        ]) as post,
+    ):
+        with _raises(release_dispatch.ReleaseDispatchError, "明确拒绝"):
+            release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64)
+        path = Path(temporary) / "dist/release-recovery/dispatch-v2.22.json"
+        assert json.loads(path.read_text())["state"] == "rejected"
+        assert post.call_count == 1
+        observe.assert_not_called()
+        assert release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64) == created
+        assert post.call_count == 2
+
+
+def test_workflow_dispatch_success_without_visible_run_keeps_unknown_no_duplicate():
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
+        patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+        patch.object(release_dispatch, "_list_release_runs", return_value=[]),
+        patch.object(release_dispatch, "_run", return_value=release_dispatch.subprocess.CompletedProcess([], 0, "", "")) as post,
+        patch.object(release_dispatch, "_discover_new_run", side_effect=release_dispatch.ReleaseDispatchError("not visible")),
+    ):
+        for _ in range(2):
+            with _raises(release_dispatch.ReleaseDispatchError, "结果尚未确定"):
+                release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64)
+        post.assert_called_once()
+
+
+def test_workflow_dispatch_conflicting_intent_never_authorizes_new_post():
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(release_dispatch, "BASE_DIR", Path(temporary)),
+        patch.object(release_dispatch, "_git_text", return_value="a" * 40),
+        patch.object(release_dispatch, "_list_release_runs", return_value=[]),
+        patch.object(release_dispatch, "_run", return_value=release_dispatch.subprocess.CompletedProcess([], 0, "", "")) as post,
+        patch.object(release_dispatch, "_discover_new_run", return_value=_run(129)),
+    ):
+        release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "c" * 64)
+        with _raises(release_dispatch.ReleaseDispatchError, "不一致"):
+            release_dispatch._dispatch_workflow("2.22", "确认正式发布 v2.22", "d" * 64)
+        post.assert_called_once()
 
 
 def test_wait_for_run_stops_after_no_stage_progress():

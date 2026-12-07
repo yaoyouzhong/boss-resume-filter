@@ -28,8 +28,10 @@ for import_path in (BASE_DIR, SCRIPTS_DIR):
         sys.path.insert(0, str(import_path))
 
 import release_retry  # noqa: E402
+from release_workspace import product_root  # noqa: E402
 from subprocess_utils import hidden_subprocess  # noqa: E402
 
+BASE_DIR = product_root(BASE_DIR)
 subprocess = hidden_subprocess(subprocess)
 
 
@@ -581,13 +583,34 @@ def _pr_view(number: int) -> dict[str, Any]:
             [
             "gh", "pr", "view", str(number),
             "--json",
-            "number,state,isDraft,url,headRefName,headRefOid,baseRefOid,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit,title,body",
+            "number,state,isDraft,url,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit,title,body",
             ],
             f"读取 PR #{number} 状态",
         )
     except release_retry.RetryExhausted as exc:
         _fail(str(exc))
-    return data or {}
+    # baseRefOid is a GraphQL field but is not a gh pr view JSON field (including
+    # gh 2.46). Read it through REST without dropping the base-change gate.
+    # Cross-check both snapshots so a concurrent push/retarget cannot combine
+    # checks for one head with the base identity of another.
+    snapshot = _run_remote_json_query(
+        ["gh", "api", "--method", "GET", f"repos/{{owner}}/{{repo}}/pulls/{number}"],
+        f"读取 PR #{number} head/base 身份",
+    )
+    if not isinstance(data, dict) or not isinstance(snapshot, dict):
+        _fail(f"PR #{number} 身份响应无效")
+    head = snapshot.get("head") or {}
+    base = snapshot.get("base") or {}
+    api_state = "MERGED" if snapshot.get("merged") else str(snapshot.get("state") or "").upper()
+    if (not isinstance(head, dict) or not isinstance(base, dict)
+            or data.get("number") != number or snapshot.get("number") != number
+            or data.get("headRefOid") != head.get("sha")
+            or data.get("baseRefName") != base.get("ref")
+            or data.get("state") != api_state
+            or not re.fullmatch(r"[0-9a-f]{40}", str(head.get("sha") or ""))
+            or not re.fullmatch(r"[0-9a-f]{40}", str(base.get("sha") or ""))):
+        _fail(f"PR #{number} head/base 身份在读取期间变化或缺失；停止交付")
+    return data | {"baseRefOid": base["sha"]}
 
 
 def _check_rollup_state(rollup: list[dict[str, Any]]) -> tuple[str, str]:
