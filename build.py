@@ -37,7 +37,8 @@ _BUILD_SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 if str(_BUILD_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_BUILD_SCRIPTS_DIR))
 import release_retry  # noqa: E402
-from subprocess_utils import hidden_subprocess  # noqa: E402
+from release_workspace import product_root  # noqa: E402
+from subprocess_utils import gitee_uses_environment_network, hidden_subprocess  # noqa: E402
 
 subprocess = hidden_subprocess(subprocess)
 
@@ -330,7 +331,7 @@ class ReleaseProgress:
         except Exception:
             pass
 
-BASE_DIR = Path(__file__).parent.resolve()
+BASE_DIR = product_root(Path(__file__).parent.resolve())
 DIST_DIR = BASE_DIR / "dist"
 BUILD_DIR = BASE_DIR / "build"
 VENV_DIR = BASE_DIR / "pack_venv"
@@ -343,13 +344,13 @@ TRANSFER_TIMEOUT_SECONDS = 600
 # 平台检测
 IS_MAC = sys.platform == 'darwin'
 IS_WIN = sys.platform == 'win32'
-SEP = ':' if IS_MAC else ';'  # PyInstaller --add-data 分隔符
+SEP = ';' if IS_WIN else ':'  # PyInstaller --add-data 分隔符
 
 # 虚拟环境 Python 路径（按平台）
-if IS_MAC:
-    VENV_PYTHON = VENV_DIR / "bin" / "python"
-else:
+if IS_WIN:
     VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
+else:
+    VENV_PYTHON = VENV_DIR / "bin" / "python"
 SENSITIVE_TRACKED_PATHS = [
     ".env",
     "candidates_all.json",
@@ -456,10 +457,10 @@ def _pyinstaller_tk_args():
 
 def run_in_venv(entrypoint: str | Path | None = None) -> None:
     """如果在系统 Python 中运行，使用 pack_venv 重新启动指定入口。"""
-    if Path(sys.executable).resolve() != VENV_PYTHON.resolve():
+    if Path(sys.prefix).resolve() != VENV_DIR.resolve():
         if not VENV_PYTHON.exists():
             print(f"[错误] 虚拟环境不存在：{VENV_DIR}")
-            if IS_MAC:
+            if not IS_WIN:
                 print("请先创建：python3 -m venv pack_venv && source pack_venv/bin/activate && pip install -r requirements.txt pyinstaller")
             else:
                 print("请先创建：python -m venv pack_venv && pack_venv\\Scripts\\activate && pip install -r requirements.txt pyinstaller")
@@ -2242,7 +2243,7 @@ def _remote_file_sha256(url, token=None):
 
 
 def _request_get(url, **kwargs):
-    """GET one URL, keeping all Gitee HTTP traffic off configured proxies."""
+    """GET one URL using the selected Gitee path or inherited GitHub network."""
     hostname = (requests.utils.urlparse(url).hostname or "").lower()
     if hostname == "gitee.com" or hostname.endswith(".gitee.com"):
         return _gitee_session().get(url, **kwargs)
@@ -2691,6 +2692,38 @@ def _get_github_release_info(tag: str) -> dict | None:
         tag,
         "tagName,name,body,isDraft,isPrerelease",
     )
+
+
+def _github_release_rest_json(tag: str) -> dict | None:
+    """Read complete REST metadata by ID, including unpublished Draft digests.
+
+    Older gh versions omit asset digest fields from release view JSON, and the
+    by-tag REST endpoint can return 404 for a Draft. The CLI's apiUrl identifies
+    the actual release without guessing an ID or changing publication state.
+    """
+    locator = _github_release_view_json(tag, "apiUrl")
+    if locator is None:
+        return None
+    api_url = locator.get("apiUrl")
+    match = re.fullmatch(
+        r"https://api\.github\.com/repos/yaoyouzhong/boss-resume-filter/releases/([1-9][0-9]*)",
+        str(api_url or ""),
+    )
+    if not match:
+        raise ValueError("GitHub Release API URL does not identify the approved repository")
+
+    def query(args, **kwargs):
+        return subprocess.run(args, cwd=BASE_DIR, text=True, encoding="utf-8",
+                              errors="replace", timeout=30, **kwargs)
+
+    data = release_retry.run_json_query_with_retries(
+        query, ["gh", "api", "--method", "GET", api_url], f"读取 {tag} Release REST 元数据",
+    )
+    if (not isinstance(data, dict) or type(data.get("id")) is not int
+            or data["id"] != int(match[1]) or data.get("tag_name") != tag
+            or not isinstance(data.get("assets"), list)):
+        raise ValueError("GitHub Release REST identity/assets differ from the observed release")
+    return data
 
 
 def _get_gitee_release_read_only(version: str) -> tuple[dict, dict] | None:
@@ -4206,11 +4239,16 @@ def _needs_local_rebuild(pyinstaller_cmd):
 
 def _get_github_release_assets(tag):
     """获取 GitHub Release 上的产物列表。返回按文件名索引的资产元数据。"""
-    data = _github_release_view_json(tag, "assets")
+    data = _github_release_rest_json(tag)
     if data is None:
         return {}
     assets = data.get("assets", [])
-    return {a["name"]: a for a in assets}
+    indexed = {}
+    for asset in assets:
+        if not isinstance(asset, dict) or not asset.get("name") or asset["name"] in indexed:
+            raise ValueError("GitHub Release contains invalid or duplicate asset names")
+        indexed[asset["name"]] = asset
+    return indexed
 
 
 def _delete_github_release_assets(tag, asset_names):
@@ -4324,10 +4362,10 @@ def _gitee_session(retries=3):
     自动重试 5xx/429/连接错误（3 次），减少 Gitee 服务不稳定导致的失败。
     """
     session = requests.Session()
-    # Gitee is the domestic mirror.  API calls, uploads, redirects and asset
-    # downloads must stay direct even when the process configures GitHub proxy
-    # variables globally.
-    session.trust_env = False
+    # Domestic local publishing retains direct access by default. Cloud's
+    # explicit environment mode preserves inherited proxy and CA settings for
+    # every API/upload/download request without changing those settings.
+    session.trust_env = gitee_uses_environment_network()
     retry = Retry(
         total=retries,
         backoff_factor=1,        # 1s, 2s, 4s

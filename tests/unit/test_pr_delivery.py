@@ -822,13 +822,14 @@ def test_pr_view_retries_three_transient_failures_then_recovers():
         subprocess.CompletedProcess([], 1, "", f"temporary error {index}")
         for index in range(1, 4)
     ]
-    success = _completed('{"number":28,"state":"OPEN"}')
+    success = _completed('{"number":28,"state":"OPEN","headRefOid":"' + 'a' * 40 + '","baseRefName":"master"}')
+    identity = _completed('{"number":28,"state":"open","merged":false,"head":{"sha":"' + 'a' * 40 + '"},"base":{"ref":"master","sha":"' + 'b' * 40 + '"}}')
     with (
-        patch.object(pr_delivery, "_run", side_effect=[*failures, success]) as run,
+        patch.object(pr_delivery, "_run", side_effect=[*failures, success, identity]) as run,
         patch.object(pr_delivery.release_retry.time, "sleep") as sleep,
     ):
         result = pr_delivery._pr_view(28)
 
-    assert result == {"number": 28, "state": "OPEN"}
-    assert run.call_count == 4
+    assert result["number"] == 28 and result["baseRefOid"] == "b" * 40
+    assert run.call_count == 5
     assert sleep.call_args_list == [call(2), call(4), call(6)]

@@ -12,6 +12,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from release_workspace import product_root  # noqa: E402
+
+BASE_DIR = product_root(BASE_DIR)
+
 import build  # noqa: E402
 from release_user_audit import audit_user_facing_release  # noqa: E402
 

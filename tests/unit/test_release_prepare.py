@@ -4,7 +4,7 @@ import tempfile
 from argparse import Namespace
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -284,7 +284,7 @@ def test_execute_rejects_wrong_authorization_before_inspection():
     inspect.assert_not_called()
 
 
-def test_main_switches_to_pack_venv_before_preparing_release():
+def test_main_switches_to_release_venv_before_preparing_release():
     events = []
     args = Namespace(
         version="2.22",
@@ -294,8 +294,8 @@ def test_main_switches_to_pack_venv_before_preparing_release():
     )
     with (
         patch.object(
-            release_prepare.build,
-            "run_in_venv",
+            release_prepare.release_runtime,
+            "run_in_release_venv",
             side_effect=lambda *_: events.append("venv"),
         ) as run_in_venv,
         patch.object(release_prepare, "_build_parser") as build_parser,

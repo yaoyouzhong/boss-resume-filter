@@ -46,7 +46,7 @@ Mac 本机使用相同的隔离打包环境：
 
 ### 正式发布（Actions 构建 + 本机镜像）
 
-正常发布的唯一用户入口是本机 `scripts/release_flow.py`。它把开发分支提交、版本材料、候选 PR、CI 等待、内容确认、正式发布、线上验收和已发布分支清理串成一个可恢复状态机；唯一正常停点是最终标题和正文确认。候选准备时会记录候选新增历史中已经包含的 `codex/*` 阶段分支并展示清理名单；验收成功后若当前工作区仍在候选分支且没有其他 `master` worktree，会自动切回 `master` 再继续正式发布。`release_prepare.py`、`release_delivery.py`、`pr_delivery.py` 与 `release_dispatch.py` 仅保留为分阶段恢复入口。
+正常发布的唯一用户入口是本机 `scripts/release_flow.py`。它把开发分支提交、版本材料、候选 PR、CI 等待、内容确认、正式发布、线上验收和已发布分支清理串成一个可恢复状态机；唯一正常停点是最终标题和正文确认。候选准备时会记录候选新增历史中已经包含的 `codex/*` 阶段分支并展示清理名单；验收成功后若当前工作区仍在候选分支且没有其他 `master` worktree，会自动切回 `master` 再继续正式发布。`release_prepare.py`、`release_delivery.py`、`pr_delivery.py` 与 `release_dispatch.py` 仅保留为分阶段恢复入口。已冻结且具备原生验收凭证的授权恢复使用 `scripts/release_frozen.py`，具体配置和门禁见 [Cloud 发布工具](docs/cloud-release.md)。控制脚本需要独立 `.release_venv`：仅恢复时安装 `requirements-release.txt`；正常候选准备和完整本地回归还需安装 `requirements.txt` 并具备 Tcl/Tk 运行库。正式打包环境仍独立使用 `pack_venv`。
 
 Windows 项目代码通过根目录 `subprocess_utils.py` 统一控制子进程：发布和测试从现有控制台运行时，Git、Python、Ruff、PyInstaller、GitHub CLI 及其认证、Git、telemetry 后代全部继承同一终端，不再创建新窗口；打包后的无控制台 GUI 启动 WMIC、taskkill、更新器等命令时才使用 `CREATE_NO_WINDOW`。stdout/stderr 仍由父进程回放，Chrome 等确需显示的图形程序显式放行。禁止为发布 CLI 使用 `CREATE_NEW_CONSOLE`，Windows Terminal 可能把它作为新窗口激活到前台。调用 `release_flow.py` 的外层编排器仍须使用 `windowsHide`、`Start-Process -WindowStyle Hidden` 或等价机制；仓库内脚本无法隐藏调用者在启动前已经创建的 PowerShell/终端窗口。
 
@@ -73,7 +73,7 @@ python scripts/release_flow.py --version 2.24 \
 3. Windows 和 macOS 独立并行构建，任一构建失败都不进入发布任务。
 4. 两端产物齐全后创建不可移动的 GitHub tag，建立 GitHub Draft Release，上传并校验两个 Windows EXE 及 BOSS、学历核验助手各自的 macOS ZIP 和 DMG；Actions 到此结束。
 5. 本机核对 GitHub Draft 的全部版本规定附件均具备 Actions 已验证的 size 和 SHA256 元数据，在双端原生验收凭证与全部附件大小和 SHA256 一致、用户确认后才将 GitHub Draft Release 转为正式版本；不得重复构建验收过的原包。
-6. Gitee tag 就绪后自动删除其他历史版本的附件，仅保留 Release 页面和 tag；随后本机按版本产物清单 从 GitHub 下载并校验，每个附件校验完成后立即进入 Gitee 最多 2 路直连上传队列，使已下载附件的上传与下一个 GitHub 代理下载重叠。2026-09-11 使用 v2.33.1 四个真实附件按 1/2/2/1 路交叉实测，单路平均 356.984s、两路平均 139.055s，耗时减少约 61%，四轮连接失败和重试均为 0，因此默认上传并发更新为 2。保留单路回退；此结果来自当前网络环境，后续若失败率或耗时恶化应重新测量。GitHub Actions 禁止上传 Gitee 大文件。清理或上传中断不回退已经公开的 GitHub 主发布，同一命令按逐附件阶段凭证续跑。
+6. Gitee tag 就绪后自动删除其他历史版本的附件，仅保留 Release 页面和 tag；随后本机按版本产物清单 从 GitHub 下载并校验，每个附件校验完成后立即进入 Gitee 最多 2 路上传队列（国内本机默认直连，Cloud 沿用环境代理和 CA），使已下载附件的上传与下一个 GitHub 代理下载重叠。2026-09-11 使用 v2.33.1 四个真实附件按 1/2/2/1 路交叉实测，单路平均 356.984s、两路平均 139.055s，耗时减少约 61%，四轮连接失败和重试均为 0，因此默认上传并发更新为 2。保留单路回退；此结果来自当前网络环境，后续若失败率或耗时恶化应重新测量。GitHub Actions 禁止上传 Gitee 大文件。清理或上传中断不回退已经公开的 GitHub 主发布，同一命令按逐附件阶段凭证续跑。
 7. Gitee Release 附件齐全且 size 与 GitHub 一致后，本机生成 `latest.json` 的双源下载地址和 SHA256，提交并推送到 GitHub/Gitee `master`。
 8. 只读核验双远端分支/tag/Release/附件/清单，并实际请求所有版本规定的公开下载地址和两份在线清单。
 
