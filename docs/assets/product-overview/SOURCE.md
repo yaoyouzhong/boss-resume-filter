@@ -14,6 +14,8 @@
 
 可复现工程：[boss-product-video-source.zip](boss-product-video-source.zip)，包含方向文件、分镜、渲染代码、锁定依赖、截图、音效及验证报告。`verify-framing.mjs` 检查全片 1,680 帧的图片边界、比例、讲解遮挡和可见版本标签，并验证六处版本遮罩范围，以及片头、片尾三条连接线的完整显示。审片包含 2fps 联系表、全部 10 个转场的 10fps 条带及 12 张完整尺寸关键帧。主页本地播放验证覆盖 1280px 桌面与 390px 手机宽度。首帧与封面采用同一张完整的产品特色画面。
 
-本目录 MP4、封面与源码包使用本次重制版本。README 与产品主页共用本目录 MP4 和封面：README 显式显示可点击的 `poster.jpg`，点击进入产品主页播放，高清下载也指向同一份仓库 MP4，不再引用独立上传的 GitHub 旧视频附件。这样未播放时仍有完整封面，后续替换视频时也不会遗漏另一份附件。
+本目录 MP4、封面与源码包为当前正式宣传片。README 使用 GitHub 原生视频附件在仓库主页内直接播放；产品官网仍使用本目录原始 MP4 和 `poster.jpg`，高清下载也指向仓库原始 MP4。
 
-GitHub Markdown 渲染接口会移除自定义 `<video>` 及其 `poster` 属性，因此 README 使用实际图片链接作为封面，播放器由产品主页提供。已通过 GitHub Markdown 渲染核验图片与播放链接保留。
+GitHub 原生附件：https://github.com/user-attachments/assets/f7477183-e0be-4358-b490-a0b0a3a8e4cc （[上传记录](https://github.com/yaoyouzhong/boss-resume-filter/pull/114#issuecomment-7469705047)）。已完整回下载并确认与仓库原始 MP4 逐字节一致，文件大小 6001997 bytes，SHA256：`4405319d542b28a9bccd76a839910826566cc4efd839bc6a97a944392db80d7f`。
+
+GitHub Markdown 会移除自定义 `<video>`，因此 README 将原生附件 URL 单独放在一段中，由 GitHub 生成播放器。以后更换宣传片时必须同步上传对应的新附件、更新 README 和本页摘要，重新回下载比对并验证实际 Markdown 渲染；不得沿用不匹配的旧附件。

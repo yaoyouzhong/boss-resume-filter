@@ -6,7 +6,7 @@
 
 **[下载 Windows 版](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.exe) · [下载 macOS 版](https://github.com/yaoyouzhong/boss-resume-filter/releases/latest/download/BOSS_ResumeFilter.dmg)** · [Gitee 镜像](https://gitee.com/yaoyouzhong/boss-resume-filter/releases)
 
-**[用三份合成简历试筛](docs/resume-screening-demo.md)** · [看 56 秒演示](https://yaoyouzhong.github.io/boss-resume-filter/#demo) · [图文手册](docs/BOSS招聘系统操作说明-图文版.md)
+**[用三份合成简历试筛](docs/resume-screening-demo.md)** · [看 56 秒演示](#56-秒了解-boss-简历筛选器) · [图文手册](docs/BOSS招聘系统操作说明-图文版.md)
 
 > 当前发布版本：v2.37 学历核验助手支持 macOS（版本号 v2.37）
 
@@ -14,10 +14,10 @@
 
 ## 56 秒了解 BOSS 简历筛选器
 
-[![BOSS 简历筛选器宣传视频封面：省时省力，更快、更准地筛选候选人；点击播放](docs/assets/product-overview/poster.jpg)](https://yaoyouzhong.github.io/boss-resume-filter/#demo)
+https://github.com/user-attachments/assets/f7477183-e0be-4358-b490-a0b0a3a8e4cc
 
 <p align="center">
-  <a href="https://yaoyouzhong.github.io/boss-resume-filter/#demo">点击封面或此处播放</a>
+  <a href="https://yaoyouzhong.github.io/boss-resume-filter/#demo">在产品官网播放</a>
   · <a href="docs/assets/product-overview/boss-product-overview.mp4?raw=1">下载高清 MP4</a>
   · <sub>1080p · 演示数据 · 静音也可阅读</sub>
 </p>

@@ -1,6 +1,7 @@
 """Static contracts for the repository-native GitHub Pages landing page."""
 from __future__ import annotations
 
+import hashlib
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -143,12 +144,16 @@ def test_product_overview_has_on_demand_accessible_video_and_download() -> None:
     )
     readme = README_PATH.read_text(encoding="utf-8")
     assert f'{PRODUCT_HOME_URL}#demo' in readme
-    assert (
-        f"](docs/{video['poster']})]({PRODUCT_HOME_URL}#demo)" in readme
-    ), "README 必须显式展示可点击的视频封面，不能依赖播放器加载首帧"
-    assert "github.com/user-attachments/" not in readme, (
-        "README 与产品主页必须共用仓库视频，避免独立附件遗漏更新或出现空白封面"
+    assert "[看 56 秒演示](#56-秒了解-boss-简历筛选器)" in readme
+    overview = readme.split("## 56 秒了解 BOSS 简历筛选器\n", 1)[1].split("\n## ", 1)[0]
+    attachments = re.findall(
+        r"(?m)^https://github\.com/user-attachments/assets/[0-9a-f-]{36}$", overview,
     )
+    assert len(attachments) == 1, "原生视频地址须单独占一段，GitHub 才能渲染播放器"
+    evidence = (DOCS_DIR / "assets" / "product-overview" / "SOURCE.md").read_text(encoding="utf-8")
+    assert attachments[0] in evidence
+    digest = hashlib.sha256((DOCS_DIR / source["src"]).read_bytes()).hexdigest()
+    assert f"SHA256：`{digest}`" in evidence, "替换仓库视频后必须同步核验原生附件"
     assert f'docs/{source["src"]}?raw=1' in readme
 
 
